@@ -1,0 +1,16 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"   # this laptop only
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      MODELS_DIR: /models
+      MATERIALS_DIR: ${MATERIALS_DIR:+/materials}
+    volumes:
+      - ${DATA_DIR:-C:/ClassRecordingData/data}:/data
+      - ${MATERIALS_DIR:-./.no-materials}:/materials:ro
+      - ${MODELS_DIR:-C:/ClassRecordingData/models}:/models
+    restart: unless-stopped
+

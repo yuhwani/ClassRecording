@@ -1,0 +1,122 @@
+import { api } from "../api/client";
+import type { Lang, LiveEvent, Segment } from "../api/types";
+import { startCapture, type Capture, type CaptureSource } from "./capture";
+import { LiveConnection, type ConnState } from "./liveConnection";
+
+export interface RecorderState {
+  sessionId: number | null;
+  source: CaptureSource | null;
+  active: boolean;
+  segments: Segment[];
+  partial: { text: string; lang: Lang } | null;
+  level: number;
+  conn: ConnState;
+  elapsedMs: number;
+  sttLagMs: number;
+  liveTranslate: boolean;
+  error: string | null;
+  notice: string | null;
+}
+
+const initial: RecorderState = {
+  sessionId: null, source: null, active: false, segments: [], partial: null, level: 0, conn: "closed",
+  elapsedMs: 0, sttLagMs: 0, liveTranslate: false, error: null, notice: null,
+};
+
+/**
+ * Module-level singleton so recording survives navigation between pages.
+ * Capture must start inside a click handler (browser rule for screen/tab sharing).
+ */
+class Recorder {
+  state: RecorderState = initial;
+  private listeners = new Set<(s: RecorderState) => void>();
+  private capture: Capture | null = null;
+  private conn: LiveConnection | null = null;
+  private wakeLock: WakeLockSentinel | null = null;
+
+  subscribe(fn: (s: RecorderState) => void) {
+    this.listeners.add(fn);
+    fn(this.state);
+    return () => void this.listeners.delete(fn);
+  }
+
+  private set(patch: Partial<RecorderState>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((l) => l(this.state));
+  }
+
+  /** Start (or resume) capturing for an existing session that is in `recording` status. */
+  async start(sessionId: number, source: CaptureSource, existing: Segment[] = [], deviceId?: string) {
+    if (this.state.active) throw new Error("이미 녹음 중인 수업이 있습니다");
+    const capture = await startCapture(source, {
+      onFrame: (pcm) => {
+        this.conn?.sendAudio(pcm);
+        if (this.conn) this.set({ elapsedMs: this.conn.elapsedMs });
+      },
+      onLevel: (rms) => this.set({ level: rms }),
+      onEnded: (reason) => this.set({ error: `${reason}. 녹음은 저장되어 있습니다. '이어서 녹음'으로 계속할 수 있습니다.`, active: false }),
+    }, deviceId);
+    this.capture = capture;
+    this.set({ ...initial, sessionId, source, active: true, segments: existing, conn: "connecting" });
+    this.conn = new LiveConnection(sessionId, (e) => this.onEvent(e), (c) => this.set({ conn: c }));
+    try {
+      this.wakeLock = await navigator.wakeLock?.request("screen");
+    } catch { /* not critical */ }
+    window.addEventListener("beforeunload", beforeUnload);
+  }
+
+  private onEvent(e: LiveEvent) {
+    switch (e.type) {
+      case "partial":
+        this.set({ partial: { text: e.text, lang: e.lang } });
+        break;
+      case "final":
+        this.set({ segments: [...this.state.segments, e.segment], partial: null });
+        break;
+      case "translation":
+        this.set({ segments: this.state.segments.map((s) => (s.id === e.segment_id ? { ...s, text_ko: e.text_ko } : s)) });
+        break;
+      case "status":
+        this.set({ sttLagMs: e.stt_lag_ms });
+        break;
+      case "error":
+        this.set({ notice: e.message, liveTranslate: e.code === "translate_unavailable" ? false : this.state.liveTranslate });
+        break;
+    }
+  }
+
+  setLiveTranslate(on: boolean) {
+    this.conn?.setLiveTranslate(on);
+    this.set({ liveTranslate: on, notice: null });
+  }
+
+  updateSegment(seg: Segment) {
+    this.set({ segments: this.state.segments.map((s) => (s.id === seg.id ? seg : s)) });
+  }
+
+  /** Stop capturing, make sure the server has every frame, then end the session. */
+  async stop() {
+    const id = this.state.sessionId;
+    this.capture?.stop();
+    this.capture = null;
+    await this.conn?.flush();
+    this.conn?.close();
+    this.conn = null;
+    void this.wakeLock?.release();
+    this.wakeLock = null;
+    window.removeEventListener("beforeunload", beforeUnload);
+    this.set({ active: false });
+    if (id) await api.stop(id);
+    this.set({ ...initial });
+  }
+
+  dismissError() {
+    this.set({ error: null });
+  }
+}
+
+function beforeUnload(e: BeforeUnloadEvent) {
+  e.preventDefault();
+}
+
+export const recorder = new Recorder();

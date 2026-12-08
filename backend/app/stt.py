@@ -1,0 +1,249 @@
+"""Speech-to-text: engine wrapper, language switching, live streaming transcriber, offline refine.
+
+Language rule (DESIGN §2): each speech segment gets its own language, biased toward the session's
+primary language. We switch away from the current language only when the other language's
+probability exceeds SWITCH_THRESHOLD (STICKY_THRESHOLD once we're already away from the primary).
+Segments shorter than MIN_LID_SECONDS keep the current language.
+"""
+import logging
+import queue
+import threading
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+from faster_whisper import WhisperModel
+from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+from . import config
+
+log = logging.getLogger("stt")
+SR = config.SAMPLE_RATE
+
+SWITCH_THRESHOLD = 0.8
+STICKY_THRESHOLD = 0.6
+MIN_LID_SECONDS = 1.0
+
+
+class Engine:
+    """Thread-safe wrapper around one faster-whisper model (shared by all sessions)."""
+
+    _cache: dict[str, "Engine"] = {}
+    _cache_lock = threading.Lock()
+
+    def __init__(self, name: str):
+        self.name = name
+        self.model = WhisperModel(name, device=config.STT_DEVICE, compute_type=config.STT_COMPUTE_TYPE,
+                                  cpu_threads=config.STT_THREADS, download_root=str(config.MODELS_DIR))
+        self.lock = threading.Lock()
+
+    @classmethod
+    def get(cls, name: str) -> "Engine":
+        with cls._cache_lock:
+            if name not in cls._cache:
+                log.info("loading STT model %s", name)
+                cls._cache[name] = Engine(name)
+            return cls._cache[name]
+
+    def p_korean(self, audio: np.ndarray) -> float:
+        """Probability that the audio is Korean, renormalised over {ko, en}."""
+        with self.lock:
+            _, _, probs = self.model.detect_language(audio)
+        p = dict(probs)
+        ko, en = p.get("ko", 0.0), p.get("en", 0.0)
+        return ko / (ko + en) if ko + en > 0 else 0.5
+
+    def transcribe(self, audio: np.ndarray, lang: str, beam_size: int = 5, prompt: str | None = None) -> str:
+        with self.lock:
+            segs, _ = self.model.transcribe(audio, language=lang, beam_size=beam_size,
+                                            condition_on_previous_text=False, without_timestamps=True,
+                                            initial_prompt=prompt or None, vad_filter=False)
+            return " ".join(s.text.strip() for s in segs).strip()
+
+
+class LangTracker:
+    def __init__(self, primary: str):
+        self.primary = primary
+        self.current = primary
+
+    def decide(self, p_ko: float, duration: float) -> str:
+        if duration < MIN_LID_SECONDS:
+            return self.current
+        p_other = (1 - p_ko) if self.current == "ko" else p_ko
+        need = STICKY_THRESHOLD if self.current != self.primary else SWITCH_THRESHOLD
+        if p_other > need:
+            self.current = "en" if self.current == "ko" else "ko"
+        return self.current
+
+
+def speech_spans(audio: np.ndarray, min_silence_ms: int = 500) -> list[tuple[int, int]]:
+    ts = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=min_silence_ms, speech_pad_ms=200))
+    return [(t["start"], t["end"]) for t in ts]
+
+
+def group_spans(spans, max_len_s=20.0, max_gap_s=1.0) -> list[tuple[int, int]]:
+    out, cur = [], None
+    for s, e in spans:
+        if cur and (e - cur[0]) / SR <= max_len_s and (s - cur[1]) / SR < max_gap_s:
+            cur[1] = e
+        else:
+            if cur:
+                out.append(tuple(cur))
+            cur = [s, e]
+    if cur:
+        out.append(tuple(cur))
+    return out
+
+
+# --------------------------------------------------------------------------- live
+
+
+@dataclass
+class LiveEvent:
+    kind: str            # "partial" | "final"
+    text: str
+    lang: str
+    start_ms: int
+    end_ms: int
+
+
+class LiveTranscriber:
+    """Consumes 16 kHz float32 audio, emits partial and final segments via `emit` (called from its thread).
+
+    A segment is finalised when speech is followed by FINAL_SILENCE seconds of silence, or when it
+    grows past MAX_SEGMENT seconds (cut at the longest pause). Partials are greedy decodes of the
+    pending speech, at most every PARTIAL_EVERY seconds, skipped when the transcriber is behind.
+    """
+
+    FINAL_SILENCE = 0.6
+    MAX_SEGMENT = 10.0
+    PARTIAL_EVERY = 2.0
+    CHECK_EVERY = 0.5
+    FINAL_BEAM = 2   # the refine pass after the class does beam 5 with the large model
+
+    def __init__(self, primary: str, emit: Callable[[LiveEvent], None], prompt: str = "",
+                 start_sample: int = 0, on_done: Callable[[], None] | None = None):
+        self.engine = Engine.get(config.STT_LIVE_MODEL)
+        self.lang = LangTracker(primary)
+        self.emit = emit
+        self.on_done = on_done
+        self.prompt = prompt
+        self.q: queue.Queue[np.ndarray | None] = queue.Queue()
+        self.buf = np.zeros(0, dtype=np.float32)
+        self.buf_start = start_sample          # absolute sample index of buf[0]
+        self.received = start_sample
+        self.last_check = 0
+        self.last_partial = 0.0
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    # called from the event loop
+    def feed(self, pcm16: bytes):
+        self.q.put(np.frombuffer(pcm16, dtype="<i2").astype(np.float32) / 32768.0)
+
+    def close(self):
+        """Non-blocking: queued audio is still transcribed, then on_done() runs on the worker thread."""
+        self.q.put(None)
+
+    @property
+    def lag_ms(self) -> int:
+        return int(self.q.qsize() * 100)
+
+    def _run(self):
+        while True:
+            try:
+                chunk = self.q.get(timeout=0.3)
+            except queue.Empty:
+                continue
+            if chunk is None:
+                try:
+                    self._finalize_all()
+                except Exception:
+                    log.exception("live STT final flush failed")
+                if self.on_done:
+                    self.on_done()
+                return
+            self.buf = np.concatenate([self.buf, chunk])
+            self.received += len(chunk)
+            if (self.received - self.last_check) / SR >= self.CHECK_EVERY:
+                self.last_check = self.received
+                try:
+                    self._step()
+                except Exception:  # never let a decode error stop the recording
+                    log.exception("live STT step failed")
+
+    def _step(self):
+        spans = speech_spans(self.buf)
+        dur = len(self.buf) / SR
+        if not spans:
+            if dur > 3.0:  # pure silence: keep only a short tail
+                self._drop(len(self.buf) - int(0.5 * SR))
+            return
+        first_s, last_e = spans[0][0], spans[-1][1]
+        silence_after = (len(self.buf) - last_e) / SR
+        speech_len = (last_e - first_s) / SR
+        if silence_after >= self.FINAL_SILENCE:
+            self._finalize(first_s, last_e)
+            self._drop(last_e)
+        elif (len(self.buf) - first_s) / SR >= self.MAX_SEGMENT:
+            cut = self._best_cut(spans)
+            self._finalize(first_s, cut)
+            self._drop(cut)
+        elif (speech_len >= 1.0 and time.monotonic() - self.last_partial >= self.PARTIAL_EVERY
+              and self.q.qsize() < 3):
+            self.last_partial = time.monotonic()
+            audio = self.buf[first_s:]
+            text = self.engine.transcribe(audio, self.lang.current, beam_size=1, prompt=self.prompt)
+            if text:
+                self.emit(LiveEvent("partial", text, self.lang.current, self._ms(first_s), self._ms(len(self.buf))))
+
+    def _best_cut(self, spans) -> int:
+        if len(spans) < 2:
+            return spans[-1][1]
+        gaps = [(spans[i + 1][0] - spans[i][1], spans[i][1]) for i in range(len(spans) - 1)]
+        return max(gaps)[1]
+
+    def _finalize(self, s: int, e: int):
+        audio = self.buf[s:e]
+        if len(audio) < int(0.3 * SR):
+            return
+        lang = self.lang.decide(self.engine.p_korean(audio), len(audio) / SR)
+        text = self.engine.transcribe(audio, lang, beam_size=self.FINAL_BEAM, prompt=self.prompt)
+        if text:
+            self.emit(LiveEvent("final", text, lang, self._ms(s), self._ms(e)))
+
+    def _finalize_all(self):
+        spans = speech_spans(self.buf) if len(self.buf) else []
+        for s, e in group_spans(spans, max_len_s=self.MAX_SEGMENT):
+            self._finalize(s, e)
+        self._drop(len(self.buf))
+
+    def _drop(self, n: int):
+        n = max(0, min(n, len(self.buf)))
+        self.buf = self.buf[n:]
+        self.buf_start += n
+
+    def _ms(self, idx: int) -> int:
+        return int((self.buf_start + idx) * 1000 / SR)
+
+
+# --------------------------------------------------------------------------- offline refine
+
+
+def refine(audio: np.ndarray, primary: str, prompt: str = "",
+           progress: Callable[[float], None] | None = None) -> list[dict]:
+    """High-accuracy pass over a whole recording. Returns segments with ms timestamps."""
+    engine = Engine.get(config.STT_REFINE_MODEL)
+    tracker = LangTracker(primary)
+    groups = group_spans(speech_spans(audio))
+    out = []
+    for i, (s, e) in enumerate(groups):
+        chunk = audio[s:e]
+        lang = tracker.decide(engine.p_korean(chunk), len(chunk) / SR)
+        text = engine.transcribe(chunk, lang, beam_size=5, prompt=prompt)
+        if text:
+            out.append({"start_ms": int(s * 1000 / SR), "end_ms": int(e * 1000 / SR), "lang": lang, "text": text})
+        if progress:
+            progress((i + 1) / max(1, len(groups)))
+    return out

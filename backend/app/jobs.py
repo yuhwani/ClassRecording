@@ -1,0 +1,115 @@
+"""Background job queue (one worker thread). Heavy work waits while a live recording is running,
+so a recording never competes with a refine pass for the CPU."""
+import logging
+import queue
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Callable
+
+from . import db, settings_store, storage, stt
+
+log = logging.getLogger("jobs")
+
+_jobs: dict[str, dict] = {}
+_session_job: dict[int, str] = {}
+_q: queue.Queue[tuple[str, Callable]] = queue.Queue()
+live_sessions: set[int] = set()   # maintained by live.py
+
+
+def _new(kind: str, session_id: int) -> dict:
+    job = {"id": uuid.uuid4().hex[:12], "kind": kind, "status": "queued", "progress": 0.0, "message": "대기 중"}
+    _jobs[job["id"]] = job
+    _session_job[session_id] = job["id"]
+    return job
+
+
+def get(job_id: str) -> dict | None:
+    return _jobs.get(job_id)
+
+
+def for_session(session_id: int) -> dict | None:
+    jid = _session_job.get(session_id)
+    return _jobs.get(jid) if jid else None
+
+
+def submit(kind: str, session_id: int, fn: Callable[[dict], None], heavy: bool = True) -> dict:
+    job = _new(kind, session_id)
+
+    def run():
+        if heavy:
+            while live_sessions:
+                job["message"] = "녹음 중이라 대기 중"
+                time.sleep(2)
+        job["status"], job["message"] = "running", "처리 중"
+        try:
+            fn(job)
+            job["status"], job["progress"], job["message"] = "done", 1.0, "완료"
+        except Exception as e:  # surfaced to the UI
+            log.exception("job %s failed", job["id"])
+            job["status"], job["message"] = "error", str(e)
+            if kind == "transcribe":
+                db.execute("UPDATE sessions SET status='error' WHERE id=?", (session_id,))
+
+    _q.put((job["id"], run))
+    return job
+
+
+def _worker():
+    while True:
+        _, run = _q.get()
+        run()
+
+
+threading.Thread(target=_worker, daemon=True).start()
+
+
+# --------------------------------------------------------------------------- transcribe (refine)
+
+
+def queue_refine(session_id: int) -> dict:
+    def work(job):
+        s = storage.session_row(session_id)
+        d = Path(s["dir"])
+        db.execute("UPDATE sessions SET status='transcribing' WHERE id=?", (session_id,))
+        wav = d / "audio.wav"
+        if not wav.exists():
+            if storage.pcm_path(d).exists():
+                storage.pcm_to_wav(d)
+            else:
+                raise RuntimeError("오디오 파일이 없습니다")
+        audio = storage.load_wav(wav)
+        duration = len(audio) / storage.SAMPLE_RATE
+        job["message"] = "정밀 받아쓰기 중"
+
+        def progress(p):
+            job["progress"] = round(p * 0.95, 3)
+            job["message"] = f"정밀 받아쓰기 중 {int(p * 100)}%"
+
+        segs = stt.refine(audio, s["language"], prompt=s["glossary"], progress=progress)
+        with db.tx() as c:
+            c.execute("DELETE FROM segments WHERE session_id=? AND source='refined'", (session_id,))
+            for g in segs:
+                c.execute("INSERT INTO segments(session_id,start_ms,end_ms,lang,text,source) VALUES(?,?,?,?,?, 'refined')",
+                          (session_id, g["start_ms"], g["end_ms"], g["lang"], g["text"]))
+        storage.write_transcript(d, segs, "transcript_raw.txt")
+
+        job["message"] = "오디오 정리 중"
+        retention = settings_store.load()["audio_retention"]
+        if retention != "none":
+            storage.wav_to_opus(wav, d / "audio.opus")
+        if retention == "delete_after_refine":
+            (d / "audio.opus").unlink(missing_ok=True)
+        wav.unlink(missing_ok=True)
+        storage.pcm_path(d).unlink(missing_ok=True)
+        db.execute("UPDATE sessions SET status='done', duration_s=? WHERE id=?", (duration, session_id))
+
+    return submit("transcribe", session_id, work)
+
+
+def resume_pending():
+    """Re-queue refine passes interrupted by a restart. Sessions still 'recording' are left alone:
+    the browser reconnects and resumes them (or the user stops them from the UI)."""
+    for s in db.query("SELECT id FROM sessions WHERE status IN ('recorded','transcribing')"):
+        queue_refine(s["id"])

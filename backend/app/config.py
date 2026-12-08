@@ -1,0 +1,33 @@
+"""Runtime configuration from environment variables."""
+import os
+from pathlib import Path
+
+try:  # Use the OS certificate store (needed behind HTTPS inspection on Windows); harmless elsewhere.
+    import truststore
+
+    truststore.inject_into_ssl()
+except Exception:  # pragma: no cover
+    pass
+
+import imageio_ffmpeg
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "./data")).resolve()
+MODELS_DIR = Path(os.environ.get("MODELS_DIR", str(DATA_DIR / "_models"))).resolve()
+_materials = os.environ.get("MATERIALS_DIR")
+MATERIALS_DIR = Path(_materials).resolve() if _materials else None
+STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent / "static"))).resolve()
+
+# STT engine settings. Phase 0 benchmark decides the final values.
+STT_LIVE_MODEL = os.environ.get("STT_LIVE_MODEL", "small")
+STT_REFINE_MODEL = os.environ.get("STT_REFINE_MODEL", "large-v3-turbo")
+STT_DEVICE = os.environ.get("STT_DEVICE", "cpu")
+STT_COMPUTE_TYPE = os.environ.get("STT_COMPUTE_TYPE", "int8")
+STT_THREADS = int(os.environ.get("STT_THREADS", "4"))
+
+FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
+SAMPLE_RATE = 16000
+
+DEFAULT_MODEL = "claude-opus-5-5"
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
