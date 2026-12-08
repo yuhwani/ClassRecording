@@ -27,6 +27,41 @@ def fmt_ts(ms: int) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
 
 
+def slide_marks(session_id: int) -> list[dict]:
+    return db.query("SELECT at_ms, page, label FROM slide_marks WHERE session_id=? ORDER BY at_ms, id", (session_id,))
+
+
+def slide_at(marks: list[dict], start_ms: int, end_ms: int) -> str | None:
+    """Slide a segment belongs to: the last page turn at or shortly after its start
+    (a turn in the first 1.5 s of a sentence usually means the student turned as it began)."""
+    t = start_ms + min(1500, (end_ms - start_ms) // 2)
+    label = None
+    for m in marks:
+        if m["at_ms"] > t:
+            break
+        label = m["label"]
+    return label
+
+
+def with_slides(session_id: int, segs: list[dict]) -> list[dict]:
+    marks = slide_marks(session_id)
+    for x in segs:
+        x["slide"] = slide_at(marks, x["start_ms"], x["end_ms"]) if marks else None
+    return segs
+
+
+def transcript_text(segs: list[dict]) -> str:
+    """Plain-text transcript, with a `[7-12]` line whenever the slide changes."""
+    out, cur = [], object()
+    for x in segs:
+        if x.get("slide") != cur:
+            cur = x.get("slide")
+            if cur:
+                out.append(f"\n[ {cur} ]")
+        out.append(f"[{fmt_ts(x['start_ms'])}] [{x['lang'].upper()}] {x['text']}")
+    return "\n".join(out).strip() + "\n"
+
+
 def append_live_line(d: Path, seg: dict):
     with open(d / "live.txt", "a", encoding="utf-8") as f:
         f.write(f"[{fmt_ts(seg['start_ms'])}] [{seg['lang'].upper()}] {seg['text']}\n")

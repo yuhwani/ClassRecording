@@ -7,6 +7,8 @@ export interface RecorderState {
   sessionId: number | null;
   source: CaptureSource | null;
   active: boolean;
+  paused: boolean;
+  slide: string | null;     // slide the student has open now
   segments: Segment[];
   partial: { text: string; lang: Lang } | null;
   level: number;
@@ -19,7 +21,7 @@ export interface RecorderState {
 }
 
 const initial: RecorderState = {
-  sessionId: null, source: null, active: false, segments: [], partial: null, level: 0, conn: "closed",
+  sessionId: null, source: null, active: false, paused: false, slide: null, segments: [], partial: null, level: 0, conn: "closed",
   elapsedMs: 0, sttLagMs: 0, liveTranslate: false, error: null, notice: null,
 };
 
@@ -50,10 +52,11 @@ class Recorder {
     if (this.state.active) throw new Error("이미 녹음 중인 수업이 있습니다");
     const capture = await startCapture(source, {
       onFrame: (pcm) => {
+        if (this.state.paused) return; // paused: nothing is recorded (the timer stops too)
         this.conn?.sendAudio(pcm);
         if (this.conn) this.set({ elapsedMs: this.conn.elapsedMs });
       },
-      onLevel: (rms) => this.set({ level: rms }),
+      onLevel: (rms) => { if (!this.state.paused) this.set({ level: rms }); },
       onEnded: (reason) => this.set({ error: `${reason}. 녹음은 저장되어 있습니다. '이어서 녹음'으로 계속할 수 있습니다.`, active: false }),
     }, deviceId);
     this.capture = capture;
@@ -83,6 +86,23 @@ class Recorder {
         this.set({ notice: e.message, liveTranslate: e.code === "translate_unavailable" ? false : this.state.liveTranslate });
         break;
     }
+  }
+
+  pause() {
+    if (!this.state.active || this.state.paused) return;
+    this.set({ paused: true, level: 0 });
+    this.conn?.sendControl({ type: "pause" }); // server finalises the sentence in progress
+  }
+
+  resume() {
+    if (this.state.active) this.set({ paused: false });
+  }
+
+  /** The student turned to `page` of the loaded deck. */
+  setSlide(page: number, label: string) {
+    if (!this.state.active || label === this.state.slide) return;
+    this.set({ slide: label });
+    this.conn?.sendControl({ type: "slide", page, label });
   }
 
   setLiveTranslate(on: boolean) {

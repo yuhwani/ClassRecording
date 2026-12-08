@@ -1,8 +1,8 @@
 // Mirrors docs/API.md
 export type Lang = "ko" | "en";
-export type Source = "mic" | "tab" | "system" | "upload";
+export type Source = "mic" | "tab" | "system";
 export type SessionStatus = "recording" | "recorded" | "transcribing" | "refining" | "done" | "error";
-export type AiKind = "correction" | "translation" | "summary" | "key_points" | "exam_prep";
+export type AiKind = "summary" | "notes";
 
 export interface Course {
   id: number;
@@ -24,6 +24,9 @@ export interface SessionSummary {
   duration_s: number;
   started_at: string;
   dir: string;
+  deck: string | null;          // loaded lecture PDF
+  deck_prefix: string | null;   // "7" -> slide labels "7-12"
+  original_deleted: number;
 }
 
 export interface Segment {
@@ -34,6 +37,13 @@ export interface Segment {
   text: string;
   text_ko: string | null;
   source: "live" | "refined";
+  slide?: string | null;        // slide the student had open, e.g. "7-12"
+}
+
+export interface SlideMark {
+  at_ms: number;
+  page: number;
+  label: string;
 }
 
 export interface Bookmark {
@@ -68,7 +78,9 @@ export interface SessionDetail extends SessionSummary {
   segments: Segment[];
   bookmarks: Bookmark[];
   materials: Material[];
+  slide_marks: SlideMark[];
   outputs: Partial<Record<AiKind, AiOutput>>;
+  elaborated: boolean;
   audio_available: boolean;
   job: Job | null;
 }
@@ -90,18 +102,14 @@ export type LiveEvent =
   | { type: "error"; code: string; message: string };
 
 export const AI_LABELS: Record<AiKind, string> = {
-  correction: "교정",
-  translation: "번역",
-  summary: "요약",
-  key_points: "핵심 정리",
-  exam_prep: "시험 대비",
+  summary: "요약 노트",
+  notes: "정리 노트",
 };
 
 export const SOURCE_LABELS: Record<Source, string> = {
   mic: "마이크",
   tab: "노트북 소리",
   system: "노트북 소리",
-  upload: "업로드",
 };
 
 export const STATUS_LABELS: Record<SessionStatus, string> = {

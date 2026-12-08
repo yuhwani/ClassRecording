@@ -19,7 +19,7 @@ import websockets
 WAV = sys.argv[1]
 PRIMARY = sys.argv[2] if len(sys.argv) > 2 else "ko"
 SPEED = float(sys.argv[3]) if len(sys.argv) > 3 else 4.0
-BASE = sys.argv[4] if len(sys.argv) > 4 else "http://localhost:8000"
+BASE = sys.argv[4] if len(sys.argv) > 4 else "http://localhost:8282"
 
 
 def api(method, path, body=None):

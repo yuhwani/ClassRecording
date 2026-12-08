@@ -7,8 +7,24 @@ import { AI_LABELS, SOURCE_LABELS, STATUS_LABELS, type AiKind, type SessionDetai
 import { Transcript } from "../components/Transcript";
 import { useLoad } from "../hooks";
 
-const KINDS: AiKind[] = ["correction", "translation", "summary", "key_points", "exam_prep"];
-type Tab = "transcript" | AiKind;
+type Tab = "original" | AiKind;
+const TABS: { key: Tab; label: string }[] = [
+  { key: "original", label: "원본" },
+  { key: "summary", label: AI_LABELS.summary },
+  { key: "notes", label: AI_LABELS.notes },
+];
+
+// Shown until 구체화 fills them in.
+const TEMPLATES: Record<AiKind, { title: string; hint: string }[]> = {
+  summary: [
+    { title: "오늘 수업한 내용", hint: "수업 흐름을 순서대로, 다룬 슬라이드 범위와 함께" },
+    { title: "중요 키워드", hint: "핵심 용어와 한 줄 설명" },
+    { title: "확실히 알아야 할 내용", hint: "교수님이 강조한 부분, 시험에 나올 만한 내용과 그 근거" },
+  ],
+  notes: [
+    { title: "구체적인 수업 정리", hint: "주제별로 개념 설명, 정의·공식·예시, 교수님이 덧붙인 설명을 슬라이드와 함께 보기 쉽게 정리" },
+  ],
+};
 
 const working = (d: SessionDetail) =>
   !!d.job && (d.job.status === "queued" || d.job.status === "running") || ["recorded", "transcribing"].includes(d.status);
@@ -17,18 +33,49 @@ export function SessionDetailPage() {
   const id = Number(useParams().id);
   const { data: s, reload, setData } = useLoad(() => api.session(id), [id], working, 3000);
   const { data: settings } = useLoad(api.settings, []);
-  const [tab, setTab] = useState<Tab>("transcript");
+  const [tab, setTab] = useState<Tab>("original");
+  const [err, setErr] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
 
   if (!s) return <div className="page">불러오는 중…</div>;
   const job = s.job && s.job.status !== "done" ? s.job : null;
-  const transcribing = ["recorded", "transcribing"].includes(s.status);
+  const jobRunning = !!job && job.status !== "error";
+  const transcribing = ["recording", "recorded", "transcribing"].includes(s.status);
+  const deleted = !!s.original_deleted;
+  const elaborating = jobRunning && s.job?.kind === "elaborate";
 
   const seek = (ms: number) => {
     if (!audio.current) return;
     audio.current.currentTime = ms / 1000;
     void audio.current.play();
   };
+
+  const elaborate = async () => {
+    setErr(null);
+    try {
+      await api.elaborate(id);
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const deleteOriginal = async () => {
+    const warn = s.elaborated ? "" : "\n아직 구체화하지 않았습니다. 삭제하면 요약·정리를 만들 수 없습니다.";
+    if (!confirm(`원본(받아쓰기와 녹음 파일)을 삭제할까요? 되돌릴 수 없습니다.${warn}`)) return;
+    setErr(null);
+    try {
+      await api.deleteOriginal(id);
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const hasContent = tab === "original" ? s.segments.length > 0 : !!s.outputs[tab];
+  let elaborateHint = "";
+  if (!settings?.anthropic_key_set) elaborateHint = "설정에서 Claude API 키를 등록하세요";
+  else if (transcribing) elaborateHint = "녹음과 받아쓰기가 끝나면 누를 수 있습니다";
 
   return (
     <div className="page">
@@ -40,6 +87,9 @@ export function SessionDetailPage() {
             <span>주 언어 {s.language === "ko" ? "한국어" : "영어"}</span>
             {s.duration_s > 0 && <span>{fmtTime(s.duration_s * 1000)}</span>}
             <span className={`status status-${s.status}`}>{STATUS_LABELS[s.status]}</span>
+            {s.deck && (
+              <a className="small" href={api.deckUrl(s.id, s.deck)} target="_blank" rel="noreferrer">📄 {s.deck}</a>
+            )}
           </div>
         </div>
       </div>
@@ -50,153 +100,74 @@ export function SessionDetailPage() {
           {job.status !== "error" && <div className="progress"><div style={{ width: `${Math.round(job.progress * 100)}%` }} /></div>}
         </div>
       )}
+      {err && <div className="banner error">{err}</div>}
 
-      {s.audio_available && <audio ref={audio} controls src={`/api/sessions/${id}/audio`} className="player" />}
+      {s.audio_available && !deleted && <audio ref={audio} controls src={`/api/sessions/${id}/audio`} className="player" />}
 
-      <div className="detail-grid">
-        <div className="detail-main">
-          <div className="tabs">
-            <button className={tab === "transcript" ? "on" : ""} onClick={() => setTab("transcript")}>
-              받아쓰기{s.segments[0]?.source === "live" && transcribing ? " (실시간본)" : ""}
-            </button>
-            {KINDS.map((k) => (
-              <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)} disabled={!s.outputs[k]}>
-                {AI_LABELS[k]}
-              </button>
-            ))}
-          </div>
-          {tab === "transcript" ? (
-            <Transcript segments={s.segments} bookmarks={s.bookmarks} onSeek={s.audio_available ? seek : undefined}
-              onSegmentUpdate={(seg) => setData({ ...s, segments: s.segments.map((x) => (x.id === seg.id ? seg : x)) })} />
-          ) : (
-            <article className="markdown">
-              <div className="muted small">
-                {s.outputs[tab]?.model} · {s.outputs[tab]?.created_at} · ${s.outputs[tab]?.cost_usd.toFixed(3)}
-              </div>
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{s.outputs[tab]?.markdown ?? ""}</ReactMarkdown>
-            </article>
-          )}
-        </div>
-        <aside className="detail-side">
-          <AiPanel session={s} keySet={!!settings?.anthropic_key_set} disabled={transcribing || !!job}
-            onStarted={reload} />
-          <MaterialsPanel session={s} onChanged={reload} />
-        </aside>
+      <div className="doc-tabs">
+        {TABS.map((t) => (
+          <button key={t.key} className={tab === t.key ? "on" : ""} onClick={() => setTab(t.key)}>
+            {t.label}
+            {t.key !== "original" && s.outputs[t.key as AiKind] && <span className="dot-done" title="만들어짐" />}
+          </button>
+        ))}
+        <span className="spacer" />
+        <a className={`btn tiny${hasContent ? "" : " disabled-link"}`} href={hasContent ? api.downloadUrl(id, tab) : undefined}
+          download aria-disabled={!hasContent}>⬇ .txt 다운로드</a>
       </div>
-    </div>
-  );
-}
 
-function AiPanel({ session, keySet, disabled, onStarted }: {
-  session: SessionDetail; keySet: boolean; disabled: boolean; onStarted: () => void;
-}) {
-  const hasNonKo = session.segments.some((x) => x.lang !== "ko");
-  const [kinds, setKinds] = useState<AiKind[]>(KINDS.filter((k) => k !== "translation" || hasNonKo));
-  const [est, setEst] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const toggle = (k: AiKind) => {
-    setEst(null);
-    setKinds((x) => (x.includes(k) ? x.filter((y) => y !== k) : [...x, k]));
-  };
-
-  const estimate = async () => {
-    setErr(null);
-    setBusy(true);
-    try {
-      const e = await api.estimate(session.id, kinds);
-      setEst(`예상 비용 약 $${e.usd.toFixed(2)} (입력 ${e.input_tokens.toLocaleString()} / 출력 약 ${e.output_tokens.toLocaleString()} 토큰)`);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const run = async (list: AiKind[]) => {
-    setErr(null);
-    try {
-      await api.runAi(session.id, list);
-      onStarted();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  return (
-    <div className="card stack-sm">
-      <h3>Claude로 정리하기</h3>
-      {!keySet && <div className="hint">설정에서 Claude API 키를 등록하면 사용할 수 있습니다.</div>}
-      {KINDS.map((k) => (
-        <label key={k} className="check">
-          <input type="checkbox" checked={kinds.includes(k)} onChange={() => toggle(k)} />
-          {AI_LABELS[k]}
-          {session.outputs[k] && <span className="muted small"> · 완료됨</span>}
-          {k === "translation" && !hasNonKo && <span className="muted small"> · 영어 구간 없음</span>}
-        </label>
-      ))}
-      {est && <div className="small">{est}</div>}
-      {err && <div className="error-text">{err}</div>}
-      <div className="row">
-        <button className="btn ghost" disabled={!keySet || disabled || busy || kinds.length === 0} onClick={estimate}>비용 보기</button>
-        <button className="btn primary" disabled={!keySet || disabled || kinds.length === 0} onClick={() => run(kinds)}>선택 실행</button>
-      </div>
-      <button className="btn" disabled={!keySet || disabled} onClick={() => run(KINDS.filter((k) => k !== "translation" || hasNonKo))}>
-        전체 정리
-      </button>
-      {disabled && <div className="muted small">받아쓰기나 다른 작업이 끝나면 실행할 수 있습니다.</div>}
-    </div>
-  );
-}
-
-function MaterialsPanel({ session, onChanged }: { session: SessionDetail; onChanged: () => void }) {
-  const { data: folderFiles } = useLoad(() => api.folderMaterials(session.course_id), [session.course_id]);
-  const [err, setErr] = useState<string | null>(null);
-  const have = new Set(session.materials.map((m) => m.name));
-
-  const upload = async (files: FileList | null) => {
-    if (!files?.length) return;
-    setErr(null);
-    try {
-      await api.uploadMaterials(session.id, [...files]);
-      onChanged();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  const link = async (name: string) => {
-    try {
-      await api.linkMaterials(session.id, [name]);
-      onChanged();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  return (
-    <div className="card stack-sm">
-      <h3>강의자료</h3>
-      <div className="muted small">교정·정리할 때 Claude가 함께 참고합니다. (PDF, 이미지, 텍스트)</div>
-      {session.materials.map((m) => <div key={m.name} className="file">📄 {m.name}</div>)}
-      <label className="drop">
-        <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.pptx,.docx" onChange={(e) => upload(e.target.files)} />
-        파일 선택 또는 끌어다 놓기
-      </label>
-      {folderFiles && folderFiles.length > 0 && (
+      {tab === "original" && (
         <>
-          <div className="muted small">과목 자료 폴더</div>
-          {folderFiles.map((f) => (
-            <div key={f.name} className="file row">
-              <span>📁 {f.name}</span>
-              {have.has(f.name) ? <span className="muted small">추가됨</span>
-                : <button className="btn tiny ghost" onClick={() => link(f.name)}>추가</button>}
-            </div>
-          ))}
+          <div className="doc-actions">
+            <button className="btn primary" onClick={elaborate}
+              disabled={s.elaborated || elaborating || deleted || transcribing || jobRunning || !settings?.anthropic_key_set}
+              title={elaborateHint}>
+              {s.elaborated ? "✓ 구체화 완료" : elaborating ? "구체화 중…" : "✨ 구체화 시작"}
+            </button>
+            <button className="btn danger-outline" onClick={deleteOriginal} disabled={deleted || transcribing || jobRunning}>
+              {deleted ? "✓ 원본 삭제됨" : "🗑 원본 삭제"}
+            </button>
+            <span className="muted small">
+              {s.elaborated ? "요약 노트와 정리 노트가 만들어졌습니다."
+                : elaborateHint || "누르면 Claude가 원본과 강의자료로 요약 노트와 정리 노트를 채웁니다 (한 번만)."}
+            </span>
+          </div>
+          {deleted ? (
+            <div className="card empty">원본을 삭제했습니다. 요약 노트와 정리 노트는 남아 있습니다.</div>
+          ) : (
+            <>
+              {transcribing && s.segments[0]?.source === "live" && (
+                <div className="muted small">지금은 실시간 받아쓰기본입니다. 정밀 받아쓰기가 끝나면 바뀝니다.</div>
+              )}
+              <Transcript segments={s.segments} bookmarks={s.bookmarks} onSeek={s.audio_available ? seek : undefined}
+                onSegmentUpdate={(seg) => setData({ ...s, segments: s.segments.map((x) => (x.id === seg.id ? seg : x)) })} />
+            </>
+          )}
         </>
       )}
-      {err && <div className="error-text">{err}</div>}
+
+      {tab !== "original" && (
+        s.outputs[tab] ? (
+          <article className="markdown">
+            <div className="muted small">
+              {s.outputs[tab]?.model} · {s.outputs[tab]?.created_at} · ${s.outputs[tab]?.cost_usd.toFixed(3)}
+            </div>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{s.outputs[tab]?.markdown ?? ""}</ReactMarkdown>
+          </article>
+        ) : (
+          <article className="markdown template">
+            <div className="muted small">
+              {elaborating ? "만드는 중입니다…" : "아직 비어 있습니다. 원본 탭에서 '구체화 시작'을 누르면 채워집니다."}
+            </div>
+            {TEMPLATES[tab].map((sec) => (
+              <section key={sec.title}>
+                <h2>{sec.title}</h2>
+                <p className="placeholder">{sec.hint}</p>
+              </section>
+            ))}
+          </article>
+        )
+      )}
     </div>
   );
 }

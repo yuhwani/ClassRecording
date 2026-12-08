@@ -30,6 +30,7 @@ class LiveSession:
         self.ws: WebSocket | None = None
         self.live_translate = False
         self.closed = False
+        self.marks = storage.slide_marks(self.id)
         self.transcriber = LiveTranscriber(session["language"], self._on_event, prompt=session["glossary"],
                                            start_sample=self.received_bytes // 2,
                                            on_done=lambda: jobs.live_sessions.discard(self.id))
@@ -49,6 +50,13 @@ class LiveSession:
         self.received_bytes += len(data)
         self.transcriber.feed(data)
 
+    def set_slide(self, page: int, label: str):
+        """The student turned to `page`. Recorded at the current audio position."""
+        label = str(label)[:40]
+        at = self.received_ms
+        db.execute("INSERT INTO slide_marks(session_id, at_ms, page, label) VALUES(?,?,?,?)", (self.id, at, int(page), label))
+        self.marks = self.marks + [{"at_ms": at, "page": int(page), "label": label}]
+
     # --- events from the transcriber thread
     def _on_event(self, ev: LiveEvent):
         if ev.kind == "partial":
@@ -57,7 +65,8 @@ class LiveSession:
         seg_id = db.execute("INSERT INTO segments(session_id,start_ms,end_ms,lang,text,source) VALUES(?,?,?,?,?,'live')",
                             (self.id, ev.start_ms, ev.end_ms, ev.lang, ev.text))
         seg = {"id": seg_id, "start_ms": ev.start_ms, "end_ms": ev.end_ms, "lang": ev.lang, "text": ev.text,
-               "text_ko": None, "source": "live"}
+               "text_ko": None, "source": "live",
+               "slide": storage.slide_at(self.marks, ev.start_ms, ev.end_ms)}
         storage.append_live_line(self.dir, seg)
         self._send({"type": "final", "segment": seg})
         if self.live_translate and ev.lang != "ko":
@@ -116,6 +125,10 @@ async def handle(ws: WebSocket, session_id: int):
                     await ws.send_json({"type": "ready", "received_ms": live.received_ms})
                 elif data.get("type") == "live_translate":
                     live.live_translate = bool(data.get("enabled"))
+                elif data.get("type") == "slide":
+                    live.set_slide(data.get("page", 0), data.get("label", ""))
+                elif data.get("type") == "pause":
+                    live.transcriber.flush()
     except WebSocketDisconnect:
         pass
     finally:

@@ -25,7 +25,7 @@ export function SessionsPage() {
       </div>
       {error && <div className="banner error">{error}</div>}
       {sessions?.length === 0 && (
-        <div className="card empty">아직 수업이 없습니다. <Link to="/">녹음을 시작</Link>하거나 <Link to="/upload">파일을 업로드</Link>하세요.</div>
+        <div className="card empty">아직 수업이 없습니다. <Link to="/">실시간 녹음</Link>을 시작하세요.</div>
       )}
       {[...grouped.entries()].map(([course, list]) => (
         <section key={course} className="course-group">

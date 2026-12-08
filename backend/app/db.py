@@ -54,8 +54,25 @@ CREATE TABLE IF NOT EXISTS ai_outputs (
   input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL,
   path TEXT NOT NULL, created_at TEXT NOT NULL
 );
+-- Which slide/page the student had open, in audio time. A segment belongs to the last mark
+-- at or before its start. Marks follow the student's page turns exactly (they may lag the lecture).
+CREATE TABLE IF NOT EXISTS slide_marks (
+  id INTEGER PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  at_ms INTEGER NOT NULL, page INTEGER NOT NULL, label TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_slide_marks_session ON slide_marks(session_id, at_ms);
 """
 _conn.executescript(SCHEMA)
+
+# Columns added after the first release (SQLite has no ADD COLUMN IF NOT EXISTS).
+for _sql in ("ALTER TABLE sessions ADD COLUMN deck TEXT",            # PDF file name in materials/
+             "ALTER TABLE sessions ADD COLUMN deck_prefix TEXT",     # e.g. "7" -> labels "7-12"
+             "ALTER TABLE sessions ADD COLUMN original_deleted INTEGER NOT NULL DEFAULT 0"):
+    try:
+        _conn.execute(_sql)
+    except sqlite3.OperationalError:
+        pass
 
 
 @contextmanager

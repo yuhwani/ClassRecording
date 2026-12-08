@@ -3,7 +3,7 @@ uvicorn[standard]>=0.32
 python-multipart>=0.0.18
 numpy>=1.26
 soundfile>=0.12
-faster-whisper>=1.2
+faster-whisper==1.2.1  # stt.py uses its internals (encoder reuse)
 imageio-ffmpeg>=0.5
 anthropic>=1.0
 truststore>=0.10

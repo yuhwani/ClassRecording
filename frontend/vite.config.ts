@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const backend = process.env.BACKEND_URL ?? "http://localhost:8000";
+const backend = process.env.BACKEND_URL ?? "http://localhost:8282";
 
 export default defineConfig({
   plugins: [react()],

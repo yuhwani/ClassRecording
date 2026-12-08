@@ -1,25 +1,56 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, fmtTime } from "../api/client";
-import type { Bookmark } from "../api/types";
+import { api, fmtTime, slideLabel } from "../api/client";
+import type { Bookmark, SessionDetail, Settings } from "../api/types";
 import type { CaptureSource } from "../audio/capture";
-import { recorder } from "../audio/recorder";
+import { recorder, type RecorderState } from "../audio/recorder";
 import { LevelMeter } from "../components/LevelMeter";
+import { PdfViewer } from "../components/PdfViewer";
+import { Popout } from "../components/Popout";
 import { Transcript } from "../components/Transcript";
 import { useLoad, useRecorder } from "../hooks";
 
 const CONN_LABEL = { connecting: "연결 중", open: "저장 중", reconnecting: "재연결 중 (녹음은 계속됨)", closed: "연결 안 됨" };
 
+/** confirm() on the window the click happened in (the popup or this one). */
+function ask(e: MouseEvent, msg: string) {
+  const w = (e.currentTarget as HTMLElement).ownerDocument.defaultView ?? window;
+  return w.confirm(msg);
+}
+
 export function LivePage() {
   const id = Number(useParams().id);
   const nav = useNavigate();
   const rec = useRecorder();
-  const { data: session } = useLoad(() => api.session(id), [id]);
+  const { data: session, reload } = useLoad(() => api.session(id), [id]);
   const { data: settings } = useLoad(api.settings, []);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [page, setPage] = useState(1);
+  const [showTranscript, setShowTranscript] = useState(true);
+  const [popout, setPopout] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const mine = rec.sessionId === id;
+  const startedPage = useRef(false);
+
+  // resume at the page the student was on
+  useEffect(() => {
+    if (session && !startedPage.current) {
+      startedPage.current = true;
+      const last = session.slide_marks[session.slide_marks.length - 1];
+      if (last) setPage(last.page);
+    }
+  }, [session]);
+
+  const prefix = session?.deck_prefix ?? null;
+  const label = useCallback((p: number) => slideLabel(prefix, p), [prefix]);
+
+  // tell the server which slide is open whenever it changes (and once recording is running)
+  useEffect(() => {
+    if (mine && rec.active && session?.deck) recorder.setSlide(page, label(page));
+  }, [mine, rec.active, session?.deck, page, label]);
+
+  const onPage = useCallback((p: number) => setPage(p), []);
 
   if (!session) return <div className="page">불러오는 중…</div>;
 
@@ -29,7 +60,7 @@ export function LivePage() {
         <h1>{session.course_name} · {session.date}</h1>
         <div className="card">
           <p>이 수업은 녹음이 끝났습니다.</p>
-          <Link className="btn" to={`/sessions/${id}`}>수업 상세 보기</Link>
+          <Link className="btn" to={`/sessions/${id}`}>수업 보기</Link>
         </div>
       </div>
     );
@@ -49,58 +80,173 @@ export function LivePage() {
     setBookmarks((x) => [...x, b]);
   };
 
-  const stop = async () => {
-    if (!confirm("녹음을 끝낼까요? 끝나면 정밀 받아쓰기가 자동으로 시작됩니다.")) return;
+  const stop = async (e: MouseEvent) => {
+    if (!ask(e, "녹음을 끝낼까요? 끝나면 정밀 받아쓰기가 자동으로 시작됩니다.")) return;
     setStopping(true);
     try {
       await recorder.stop();
+      setPopout(false);
       nav(`/sessions/${id}`);
-    } catch (e) {
-      setErr((e as Error).message);
+    } catch (er) {
+      setErr((er as Error).message);
       setStopping(false);
     }
   };
 
+  const loadDeck = async (file: File | undefined) => {
+    if (!file) return;
+    setErr(null);
+    try {
+      await api.uploadDeck(id, file);
+      setPage(1);
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const changePrefix = async (v: string) => {
+    try {
+      await api.setDeckPrefix(id, v);
+      reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const ws = (
+    <Workspace session={session} rec={rec} mine={mine} settings={settings} page={page} onPage={onPage}
+      label={label} showTranscript={showTranscript} setShowTranscript={setShowTranscript}
+      bookmarks={bookmarks} err={err} stopping={stopping} inPopup={popout}
+      onStar={star} onStop={stop} onLoadDeck={loadDeck} onPrefix={changePrefix} onResume={resume}
+      onPopout={() => setPopout(true)} onPopin={() => setPopout(false)}
+      onEndWithoutRecorder={async () => { await api.stop(id); nav(`/sessions/${id}`); }} />
+  );
+
+  if (!popout) return <div className="page live">{ws}</div>;
+  return (
+    <div className="page">
+      <h1>{session.course_name}</h1>
+      <div className="card stack-sm">
+        <p>녹음 화면을 새 창에서 보고 있습니다. 이 창은 닫지 말고 두세요 (최소화는 괜찮습니다).</p>
+        <div className="row">
+          {mine && rec.active && <span className="timer">{rec.paused ? "일시정지" : fmtTime(rec.elapsedMs)}</span>}
+          <button className="btn" onClick={() => setPopout(false)}>이 창으로 돌아오기</button>
+        </div>
+      </div>
+      <Popout title={`${session.course_name} · 녹음`} onClose={() => setPopout(false)}
+        onBlocked={() => { setPopout(false); setErr("팝업이 차단되었습니다. 주소창 오른쪽의 팝업 차단 아이콘에서 허용해 주세요."); }}>
+        <div className="live popout">{ws}</div>
+      </Popout>
+    </div>
+  );
+}
+
+interface WsProps {
+  session: SessionDetail;
+  rec: RecorderState;
+  mine: boolean;
+  settings: Settings | null;
+  page: number;
+  onPage: (p: number) => void;
+  label: (p: number) => string;
+  showTranscript: boolean;
+  setShowTranscript: (v: boolean) => void;
+  bookmarks: Bookmark[];
+  err: string | null;
+  stopping: boolean;
+  inPopup: boolean;
+  onStar: () => void;
+  onStop: (e: MouseEvent) => void;
+  onLoadDeck: (f: File | undefined) => void;
+  onPrefix: (v: string) => void;
+  onResume: (s: CaptureSource) => void;
+  onPopout: () => void;
+  onPopin: () => void;
+  onEndWithoutRecorder: () => void;
+}
+
+function Workspace(p: WsProps) {
+  const { session, rec, mine } = p;
+  const recording = mine && rec.active;
   const segments = mine ? rec.segments : session.segments;
-  const lagging = rec.sttLagMs > 5000;
+  const deck = session.deck;
+  const [prefix, setPrefix] = useState(session.deck_prefix ?? "");
+  useEffect(() => setPrefix(session.deck_prefix ?? ""), [session.deck_prefix]);
 
   return (
-    <div className="page live">
-      <div className="live-head">
-        <div>
-          <h1>{session.course_name}</h1>
-          <div className="muted">{session.date} · 주 언어 {session.language === "ko" ? "한국어" : "영어"}</div>
+    <div className="ws">
+      <div className="ws-head">
+        <div className="ws-title">
+          <strong>{session.course_name}</strong>
+          <span className="muted small">{session.date} · {session.language === "ko" ? "한국어" : "영어"}</span>
         </div>
-        {mine && rec.active ? (
+        {recording ? (
           <div className="live-controls">
-            <span className="rec-dot" />
+            {rec.paused ? <span className="paused-dot">⏸ 일시정지됨</span> : <span className="rec-dot" />}
             <span className="timer">{fmtTime(rec.elapsedMs)}</span>
             <LevelMeter rms={rec.level} />
             <span className={`conn conn-${rec.conn}`}>{CONN_LABEL[rec.conn]}</span>
-            <button className="btn star" onClick={star} title="지금 이 부분이 중요해요">⭐ 중요</button>
-            <label className={`toggle${settings?.anthropic_key_set ? "" : " disabled"}`}
-              title={settings?.anthropic_key_set ? "한국어가 아닌 문장을 Claude로 번역합니다" : "설정에서 Claude API 키를 등록하세요"}>
-              <input type="checkbox" checked={rec.liveTranslate} disabled={!settings?.anthropic_key_set}
+            {rec.paused
+              ? <button className="btn primary" onClick={() => recorder.resume()}>▶ 재개</button>
+              : <button className="btn" onClick={() => recorder.pause()}>⏸ 일시정지</button>}
+            <button className="btn star" onClick={p.onStar} title="지금 이 부분이 중요해요">⭐ 중요</button>
+            <label className={`toggle${p.settings?.anthropic_key_set ? "" : " disabled"}`}
+              title={p.settings?.anthropic_key_set ? "한국어가 아닌 문장을 Claude로 번역합니다" : "설정에서 Claude API 키를 등록하세요"}>
+              <input type="checkbox" checked={rec.liveTranslate} disabled={!p.settings?.anthropic_key_set}
                 onChange={(e) => recorder.setLiveTranslate(e.target.checked)} />
               실시간 번역
             </label>
-            <button className="btn danger" onClick={stop} disabled={stopping}>{stopping ? "저장 중…" : "■ 녹음 끝"}</button>
+            <button className="btn danger" onClick={p.onStop} disabled={p.stopping}>{p.stopping ? "저장 중…" : "■ 녹음 끝"}</button>
           </div>
         ) : (
           <div className="live-controls">
             <span className="muted">녹음이 멈춘 상태입니다.</span>
-            <button className="btn primary" onClick={() => resume("mic")}>🎙️ 마이크로 이어서 녹음</button>
-            <button className="btn" onClick={() => resume("tab")}>🔊 탭 소리로 이어서 녹음</button>
-            <button className="btn danger" onClick={async () => { await api.stop(id); nav(`/sessions/${id}`); }}>녹음 끝내기</button>
+            <button className="btn primary" onClick={() => p.onResume("mic")}>🎙️ 마이크로 이어서 녹음</button>
+            <button className="btn" onClick={() => p.onResume("tab")}>🔊 탭 소리로 이어서 녹음</button>
+            <button className="btn danger" onClick={p.onEndWithoutRecorder}>녹음 끝내기</button>
           </div>
         )}
       </div>
-      {rec.error && mine && <div className="banner error">{rec.error} <button className="btn tiny ghost" onClick={() => recorder.dismissError()}>닫기</button></div>}
-      {rec.notice && mine && <div className="banner">{rec.notice}</div>}
-      {lagging && mine && <div className="banner">받아쓰기가 {Math.round(rec.sttLagMs / 1000)}초 밀려 있습니다. 녹음은 정상적으로 저장되고 있습니다.</div>}
-      {err && <div className="banner error">{err}</div>}
-      <Transcript segments={segments} partial={mine ? rec.partial : null} bookmarks={bookmarks} autoScroll
-        onSegmentUpdate={(s) => recorder.updateSegment(s)} />
+
+      <div className="ws-tools">
+        <label className="btn tiny">
+          📄 {deck ? "다른 자료 불러오기" : "강의자료 불러오기 (PDF·PPT)"}
+          <input type="file" accept=".pdf,.ppt,.pptx,.odp" hidden onChange={(e) => p.onLoadDeck(e.target.files?.[0])} />
+        </label>
+        {deck && (
+          <>
+            <span className="muted small" title={deck}>{deck}</span>
+            <label className="small row">
+              챕터 표시
+              <input className="prefix-input" value={prefix} placeholder="예: 7" onChange={(e) => setPrefix(e.target.value)}
+                onBlur={() => prefix !== (session.deck_prefix ?? "") && p.onPrefix(prefix)} />
+            </label>
+            <button className="btn tiny" onClick={() => p.setShowTranscript(!p.showTranscript)}>
+              {p.showTranscript ? "자막 패널 닫기 ▸" : "◂ 자막 패널 열기"}
+            </button>
+          </>
+        )}
+        <span className="spacer" />
+        {p.inPopup
+          ? <button className="btn tiny" onClick={p.onPopin}>원래 창으로</button>
+          : <button className="btn tiny" onClick={p.onPopout}>⧉ 새 창으로 열기</button>}
+      </div>
+
+      {mine && rec.error && <div className="banner error">{rec.error} <button className="btn tiny ghost" onClick={() => recorder.dismissError()}>닫기</button></div>}
+      {mine && rec.notice && <div className="banner">{rec.notice}</div>}
+      {mine && rec.sttLagMs > 5000 && <div className="banner">받아쓰기가 {Math.round(rec.sttLagMs / 1000)}초 밀려 있습니다. 녹음은 정상적으로 저장되고 있습니다.</div>}
+      {p.err && <div className="banner error">{p.err}</div>}
+
+      <div className={`ws-body${deck ? " with-deck" : ""}${deck && !p.showTranscript ? " no-transcript" : ""}`}>
+        {deck && (
+          <PdfViewer url={api.deckUrl(session.id, deck)} page={p.page} onPage={p.onPage} label={p.label} />
+        )}
+        {(!deck || p.showTranscript) && (
+          <Transcript segments={segments} partial={mine ? rec.partial : null} bookmarks={p.bookmarks} autoScroll
+            currentSlide={deck ? p.label(p.page) : null} onSegmentUpdate={(s) => recorder.updateSegment(s)} />
+        )}
+      </div>
     </div>
   );
 }

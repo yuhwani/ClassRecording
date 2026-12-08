@@ -20,6 +20,7 @@ export class LiveConnection {
   private closed = false;
   private retry = 0;
   private liveTranslate = false;
+  private pending: unknown[] = []; // control messages sent while disconnected (slide turns, pause)
 
   constructor(
     private sessionId: number,
@@ -47,6 +48,8 @@ export class LiveConnection {
         this.onState("open");
         if (this.liveTranslate) this.sendJson({ type: "live_translate", enabled: true });
         for (const f of this.frames) if (f.start >= this.serverHas) ws.send(f.pcm);
+        for (const m of this.pending) ws.send(JSON.stringify(m));
+        this.pending = [];
         return;
       }
       if (ev.type === "status") {
@@ -82,6 +85,12 @@ export class LiveConnection {
   setLiveTranslate(enabled: boolean) {
     this.liveTranslate = enabled;
     this.sendJson({ type: "live_translate", enabled });
+  }
+
+  /** Control message that must not be lost (delivered after the audio sent before it). */
+  sendControl(o: unknown) {
+    if (this.ready && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(o));
+    else this.pending.push(o);
   }
 
   get elapsedMs() {

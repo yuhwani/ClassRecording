@@ -1,24 +1,28 @@
 """FastAPI app: REST + WebSocket (docs/API.md) and the built frontend."""
 import datetime as dt
 import logging
+import mimetypes
+import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import ai, db, jobs, live, settings_store, storage
 from .config import MATERIALS_DIR, STATIC_DIR
 
+mimetypes.add_type("text/javascript", ".mjs")  # pdf.js worker must be served as JavaScript
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 app = FastAPI(title="ClassRecording")
 
 Lang = Literal["ko", "en"]
-AiKind = Literal["correction", "translation", "summary", "key_points", "exam_prep"]
-MATERIAL_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md", ".pptx", ".docx"}
+MATERIAL_EXT = {".pdf", ".ppt", ".pptx", ".odp"}  # lecture decks that can be loaded
 
 
 @app.on_event("startup")
@@ -106,7 +110,7 @@ def folder_materials(cid: int):
 # --------------------------------------------------------------------------- sessions
 
 SESSION_COLS = ("s.id, s.course_id, c.name AS course_name, s.date, s.seq, s.language, s.source, s.status, "
-                "s.duration_s, s.started_at, s.dir")
+                "s.duration_s, s.started_at, s.dir, s.deck, s.deck_prefix, s.original_deleted")
 
 
 def _summary(sid: int) -> dict:
@@ -117,7 +121,7 @@ class SessionIn(BaseModel):
     course_id: int
     date: str
     language: Lang
-    source: Literal["mic", "tab", "system", "upload"]
+    source: Literal["mic", "tab", "system"]
 
 
 def _create_session(course_id: int, date: str, language: str, source: str, status: str) -> dict:
@@ -146,8 +150,6 @@ def list_sessions(course_id: int | None = None):
 
 @app.post("/api/sessions")
 def create_session(body: SessionIn):
-    if body.source == "upload":
-        raise HTTPException(400, "업로드는 /api/uploads를 사용하세요")
     return _create_session(body.course_id, body.date, body.language, body.source, "recording")
 
 
@@ -158,6 +160,7 @@ def session_detail(sid: int):
         raise HTTPException(404, "수업이 없습니다")
     d = Path(s["dir"])
     s["segments"] = ai.transcript_lines(sid)
+    s["slide_marks"] = storage.slide_marks(sid)
     s["bookmarks"] = db.query("SELECT id, at_ms, note FROM bookmarks WHERE session_id=? ORDER BY at_ms", (sid,))
     mdir = d / "materials"
     s["materials"] = ([{"name": f.name, "size": f.stat().st_size, "origin": "upload"} for f in sorted(mdir.iterdir())]
@@ -169,6 +172,7 @@ def session_detail(sid: int):
             outputs[o["kind"]] = {"kind": o["kind"], "markdown": p.read_text(encoding="utf-8"), "model": o["model"],
                                   "created_at": o["created_at"], "cost_usd": o["cost_usd"]}
     s["outputs"] = outputs
+    s["elaborated"] = "summary" in outputs and "notes" in outputs
     s["audio_available"] = (d / "audio.opus").exists()
     s["job"] = jobs.for_session(sid)
     return s
@@ -196,43 +200,97 @@ def add_bookmark(sid: int, body: BookmarkIn):
     return {"id": bid, "at_ms": body.at_ms, "note": body.note}
 
 
-@app.post("/api/sessions/{sid}/materials")
-def upload_materials(sid: int, files: list[UploadFile] = File(...)):
+# --------------------------------------------------------------------------- lecture deck (PDF / PPT)
+
+DECK_EXT = {".pdf", ".ppt", ".pptx", ".odp"}
+
+
+def _deck_prefix(filename: str) -> str:
+    """'Chapter 7 - Trees.pdf' -> '7'; used for slide labels like 7-12."""
+    m = re.search(r"(\d+)", Path(filename).stem)
+    return m.group(1) if m else ""
+
+
+def _install_deck(sid: int, src: Path, prefix: str | None) -> dict:
+    """src is already inside the session's materials/ folder. Converts PPT to PDF and records it."""
+    if src.suffix.lower() != ".pdf":
+        soffice = shutil.which("soffice") or shutil.which("libreoffice")
+        if not soffice:
+            raise HTTPException(400, "PPT 변환 도구가 없습니다. PDF로 저장해서 불러오세요.")
+        try:
+            subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", str(src.parent), str(src)],
+                           check=True, timeout=300, capture_output=True)
+        except (subprocess.SubprocessError, OSError):
+            raise HTTPException(400, "PPT를 PDF로 바꾸지 못했습니다. PDF로 저장해서 불러오세요.")
+        pdf = src.with_suffix(".pdf")
+        if not pdf.exists():
+            raise HTTPException(400, "PPT를 PDF로 바꾸지 못했습니다. PDF로 저장해서 불러오세요.")
+        src.unlink(missing_ok=True)  # keep only the PDF (the copy Claude and the viewer use)
+        src = pdf
+    prefix = _deck_prefix(src.name) if prefix is None else prefix.strip()[:10]
+    db.execute("UPDATE sessions SET deck=?, deck_prefix=? WHERE id=?", (src.name, prefix, sid))
+    return _summary(sid)
+
+
+def _session_or_404(sid: int) -> dict:
     s = _summary(sid)
+    if not s:
+        raise HTTPException(404, "수업이 없습니다")
+    return s
+
+
+@app.post("/api/sessions/{sid}/deck")
+def upload_deck(sid: int, file: UploadFile = File(...), prefix: str | None = Form(None)):
+    s = _session_or_404(sid)
+    name = storage.safe_name(Path(file.filename or "deck.pdf").name)
+    if Path(name).suffix.lower() not in DECK_EXT:
+        raise HTTPException(400, "PDF 또는 PPT 파일만 불러올 수 있습니다")
     mdir = Path(s["dir"]) / "materials"
     mdir.mkdir(exist_ok=True)
-    out = []
-    for f in files:
-        name = storage.safe_name(Path(f.filename or "file").name)
-        if Path(name).suffix.lower() not in MATERIAL_EXT:
-            raise HTTPException(400, f"지원하지 않는 형식입니다: {name}")
-        with open(mdir / name, "wb") as dst:
-            shutil.copyfileobj(f.file, dst)
-        out.append({"name": name, "size": (mdir / name).stat().st_size, "origin": "upload"})
-    return out
+    with open(mdir / name, "wb") as dst:
+        shutil.copyfileobj(file.file, dst)
+    return _install_deck(sid, mdir / name, prefix)
 
 
-class LinkIn(BaseModel):
-    names: list[str]
+class DeckLinkIn(BaseModel):
+    name: str
+    prefix: str | None = None
 
 
-@app.post("/api/sessions/{sid}/materials/link")
-def link_materials(sid: int, body: LinkIn):
+@app.post("/api/sessions/{sid}/deck/link")
+def link_deck(sid: int, body: DeckLinkIn):
+    """Use a file from the course's materials folder (copied; the original is never modified)."""
     s = storage.session_row(sid)
     c = db.one("SELECT * FROM courses WHERE id=?", (s["course_id"],))
     if not c["materials_subdir"]:
         raise HTTPException(400, "과목에 자료 폴더가 연결되지 않았습니다")
     folder = _materials_folder(c["materials_subdir"])
+    src = (folder / body.name).resolve()
+    if src.parent != folder or not src.is_file() or src.suffix.lower() not in DECK_EXT:
+        raise HTTPException(400, f"잘못된 파일: {body.name}")
     mdir = Path(s["dir"]) / "materials"
     mdir.mkdir(exist_ok=True)
-    out = []
-    for n in body.names:
-        src = (folder / n).resolve()
-        if src.parent != folder or not src.is_file():
-            raise HTTPException(400, f"잘못된 파일: {n}")
-        shutil.copy2(src, mdir / src.name)   # snapshot; the original folder is never modified
-        out.append({"name": src.name, "size": src.stat().st_size, "origin": "folder"})
-    return out
+    shutil.copy2(src, mdir / src.name)
+    return _install_deck(sid, mdir / src.name, body.prefix)
+
+
+class DeckPrefixIn(BaseModel):
+    prefix: str
+
+
+@app.patch("/api/sessions/{sid}/deck")
+def set_deck_prefix(sid: int, body: DeckPrefixIn):
+    _session_or_404(sid)
+    db.execute("UPDATE sessions SET deck_prefix=? WHERE id=?", (body.prefix.strip()[:10], sid))
+    return _summary(sid)
+
+
+@app.get("/api/sessions/{sid}/deck")
+def get_deck(sid: int):
+    s = _session_or_404(sid)
+    if not s["deck"]:
+        raise HTTPException(404, "불러온 강의자료가 없습니다")
+    return FileResponse(Path(s["dir"]) / "materials" / s["deck"], media_type="application/pdf")
 
 
 @app.get("/api/sessions/{sid}/audio")
@@ -244,38 +302,77 @@ def session_audio(sid: int):
     return FileResponse(p, media_type="audio/ogg")
 
 
-# --------------------------------------------------------------------------- AI (button-triggered only)
+# --------------------------------------------------------------------------- 구체화, original, download
 
 
-class KindsIn(BaseModel):
-    kinds: list[AiKind]
-
-
-ORDER = ["correction", "translation", "summary", "key_points", "exam_prep"]
-
-
-@app.post("/api/sessions/{sid}/ai/estimate")
-def ai_estimate(sid: int, body: KindsIn):
-    try:
-        return ai.estimate(sid, sorted(set(body.kinds), key=ORDER.index))
-    except ai.AIError as e:
-        raise HTTPException(400, str(e))
-
-
-@app.post("/api/sessions/{sid}/ai")
-def ai_run(sid: int, body: KindsIn):
+@app.post("/api/sessions/{sid}/elaborate")
+def elaborate(sid: int):
+    """Make the summary note and the detailed note with Claude (one click, once per session)."""
+    s = _session_or_404(sid)
+    if s["original_deleted"]:
+        raise HTTPException(409, "원본이 삭제되어 구체화할 수 없습니다")
+    if s["status"] in ("recording", "recorded", "transcribing"):
+        raise HTTPException(409, "녹음과 받아쓰기가 끝난 뒤에 구체화할 수 있습니다")
+    done = {o["kind"] for o in db.query("SELECT kind FROM ai_outputs WHERE session_id=?", (sid,))}
+    if {"summary", "notes"} <= done:
+        raise HTTPException(409, "이미 구체화했습니다")
+    j = jobs.for_session(sid)
+    if j and j["status"] in ("queued", "running"):
+        raise HTTPException(409, "진행 중인 작업이 있습니다")
     if not settings_store.get_api_key():
         raise HTTPException(400, "Claude API 키가 등록되지 않았습니다. 설정에서 등록하세요.")
-    kinds = sorted(set(body.kinds), key=ORDER.index)
-    labels = {"correction": "교정", "translation": "번역", "summary": "요약", "key_points": "핵심 정리", "exam_prep": "시험 대비"}
+    kinds = [k for k in ("summary", "notes") if k not in done]
 
     def work(job):
         for i, k in enumerate(kinds):
-            job["message"] = f"{labels[k]} 중 ({i + 1}/{len(kinds)})"
+            job["message"] = f"{ai.LABELS[k]} 만드는 중 ({i + 1}/{len(kinds)})"
             job["progress"] = i / len(kinds)
             ai.run_task(sid, k)
 
-    return jobs.submit(kinds[0] if len(kinds) == 1 else "all", sid, work, heavy=False)
+    return jobs.submit("elaborate", sid, work, heavy=False)
+
+
+@app.post("/api/sessions/{sid}/delete-original")
+def delete_original(sid: int):
+    """Delete the transcript and audio of a session. Notes made by 구체화 are kept."""
+    s = _session_or_404(sid)
+    if s["original_deleted"]:
+        raise HTTPException(409, "이미 원본을 삭제했습니다")
+    if s["status"] in ("recording", "recorded", "transcribing"):
+        raise HTTPException(409, "녹음과 받아쓰기가 끝난 뒤에 삭제할 수 있습니다")
+    j = jobs.for_session(sid)
+    if j and j["status"] in ("queued", "running"):
+        raise HTTPException(409, "진행 중인 작업이 끝난 뒤에 삭제하세요")
+    d = Path(s["dir"])
+    with db.tx() as c:
+        c.execute("DELETE FROM segments WHERE session_id=?", (sid,))
+        c.execute("DELETE FROM slide_marks WHERE session_id=?", (sid,))
+        c.execute("DELETE FROM bookmarks WHERE session_id=?", (sid,))
+        c.execute("UPDATE sessions SET original_deleted=1 WHERE id=?", (sid,))
+    for name in ("live.txt", "transcript_raw.txt", "audio.pcm", "audio.wav", "audio.opus"):
+        (d / name).unlink(missing_ok=True)
+    return _summary(sid)
+
+
+@app.get("/api/sessions/{sid}/download/{kind}")
+def download(sid: int, kind: Literal["original", "summary", "notes"]):
+    s = _session_or_404(sid)
+    title = f"{s['course_name']} {s['date']}" + (f" ({s['seq']})" if s["seq"] > 1 else "")
+    if kind == "original":
+        segs = ai.transcript_lines(sid)
+        if not segs:
+            raise HTTPException(404, "원본이 없습니다")
+        body = f"{title} 원본\n\n" + storage.transcript_text(segs)
+        label = "원본"
+    else:
+        o = db.one("SELECT path FROM ai_outputs WHERE session_id=? AND kind=?", (sid, kind))
+        if not o or not Path(o["path"]).exists():
+            raise HTTPException(404, "아직 만들어지지 않았습니다")
+        body = Path(o["path"]).read_text(encoding="utf-8")
+        label = ai.LABELS[kind]
+    fname = storage.safe_name(f"{title} {label}.txt")
+    return Response(body.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
 
 
 @app.post("/api/segments/{seg_id}/translate")
@@ -287,29 +384,7 @@ def translate_segment(seg_id: int):
     return db.one("SELECT * FROM segments WHERE id=?", (seg_id,))
 
 
-# --------------------------------------------------------------------------- uploads, jobs, settings
-
-UPLOAD_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac"}
-
-
-@app.post("/api/uploads")
-def upload(file: UploadFile = File(...), course_id: int = Form(...), date: str = Form(...), language: Lang = Form(...)):
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in UPLOAD_EXT:
-        raise HTTPException(400, f"지원하지 않는 형식입니다 ({ext or '확장자 없음'})")
-    s = _create_session(course_id, date, language, "upload", "transcribing")
-    d = Path(s["dir"])
-    src = d / f"source{ext}"
-    with open(src, "wb") as dst:
-        shutil.copyfileobj(file.file, dst)
-
-    try:
-        storage.extract_audio(src, d / "audio.wav")
-    except Exception:
-        db.execute("UPDATE sessions SET status='error' WHERE id=?", (s["id"],))
-        raise HTTPException(400, "오디오를 추출할 수 없는 파일입니다")
-    jobs.queue_refine(s["id"])
-    return _summary(s["id"])
+# --------------------------------------------------------------------------- jobs, settings
 
 
 @app.get("/api/jobs/{job_id}")

@@ -14,6 +14,7 @@ from typing import Callable
 
 import numpy as np
 from faster_whisper import WhisperModel
+from faster_whisper.audio import pad_or_trim
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 from . import config
@@ -54,6 +55,32 @@ class Engine:
         ko, en = p.get("ko", 0.0), p.get("en", 0.0)
         return ko / (ko + en) if ko + en > 0 else 0.5
 
+    def transcribe_detect(self, audio: np.ndarray, decide: Callable[[float], str], beam_size: int = 5,
+                          prompt: str | None = None) -> tuple[str, str]:
+        """Language detection + transcription with ONE encoder pass (audio must be <= 30 s).
+
+        `decide(p_korean)` picks the language (it applies the session's switching bias).
+        faster-whisper would otherwise encode the audio twice: once to detect, once to decode.
+        """
+        if len(audio) > 30 * SR:
+            lang = decide(self.p_korean(audio))
+            return self.transcribe(audio, lang, beam_size, prompt), lang
+        with self.lock:
+            m = self.model
+            feats = m.feature_extractor(audio)
+            enc = m.encode(pad_or_trim(feats[:, : feats.shape[-1] - 1]))   # what transcribe() would encode
+            probs = dict(m.model.detect_language(enc)[0])
+            ko, en = probs.get("<|ko|>", 0.0), probs.get("<|en|>", 0.0)
+            lang = decide(ko / (ko + en) if ko + en > 0 else 0.5)
+            m.encode = lambda _f: enc   # instance attribute shadows the method for this one call
+            try:
+                segs, _ = m.transcribe(audio, language=lang, beam_size=beam_size, condition_on_previous_text=False,
+                                       without_timestamps=True, initial_prompt=prompt or None, vad_filter=False)
+                text = " ".join(x.text.strip() for x in segs).strip()
+            finally:
+                del m.encode
+            return text, lang
+
     def transcribe(self, audio: np.ndarray, lang: str, beam_size: int = 5, prompt: str | None = None) -> str:
         with self.lock:
             segs, _ = self.model.transcribe(audio, language=lang, beam_size=beam_size,
@@ -77,9 +104,50 @@ class LangTracker:
         return self.current
 
 
-def speech_spans(audio: np.ndarray, min_silence_ms: int = 500) -> list[tuple[int, int]]:
-    ts = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=min_silence_ms, speech_pad_ms=200))
+def speech_spans(audio: np.ndarray, min_silence_ms: int = 500, max_speech_s: float = float("inf")) -> list[tuple[int, int]]:
+    ts = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=min_silence_ms, speech_pad_ms=200,
+                                                 max_speech_duration_s=max_speech_s))
     return [(t["start"], t["end"]) for t in ts]
+
+
+def quietest(audio: np.ndarray, at: int, radius_s: float = 0.75) -> int:
+    """Sample index of the quietest 50 ms window within +-radius of `at` (a safe place to cut)."""
+    win = int(0.05 * SR)
+    lo, hi = max(0, at - int(radius_s * SR)), min(len(audio) - win, at + int(radius_s * SR))
+    if hi <= lo:
+        return at
+    frames = np.lib.stride_tricks.sliding_window_view(audio[lo:hi + win], win)[::win // 2]
+    return lo + int(np.argmin((frames ** 2).mean(axis=1))) * (win // 2) + win // 2
+
+
+def split_at(spans: list[tuple[int, int]], cuts: list[int]) -> list[tuple[int, int]]:
+    """Split spans so no span crosses a cut point."""
+    out = []
+    for s, e in spans:
+        for c in cuts:
+            if s < c < e:
+                if c - s > int(0.3 * SR):
+                    out.append((s, c))
+                s = c
+        if e - s > int(0.3 * SR):
+            out.append((s, e))
+    return out
+
+
+def group_spans_bounded(spans, cuts: list[int], max_len_s=20.0, max_gap_s=1.0) -> list[tuple[int, int]]:
+    """Like group_spans, but never merges across a cut point."""
+    out, cur = [], None
+    for s, e in spans:
+        crosses = cur is not None and any(cur[1] <= c <= s for c in cuts)
+        if cur and not crosses and (e - cur[0]) / SR <= max_len_s and (s - cur[1]) / SR < max_gap_s:
+            cur[1] = e
+        else:
+            if cur:
+                out.append(tuple(cur))
+            cur = [s, e]
+    if cur:
+        out.append(tuple(cur))
+    return out
 
 
 def group_spans(spans, max_len_s=20.0, max_gap_s=1.0) -> list[tuple[int, int]]:
@@ -97,6 +165,9 @@ def group_spans(spans, max_len_s=20.0, max_gap_s=1.0) -> list[tuple[int, int]]:
 
 
 # --------------------------------------------------------------------------- live
+
+
+_FLUSH = object()
 
 
 @dataclass
@@ -129,7 +200,7 @@ class LiveTranscriber:
         self.emit = emit
         self.on_done = on_done
         self.prompt = prompt
-        self.q: queue.Queue[np.ndarray | None] = queue.Queue()
+        self.q: queue.Queue = queue.Queue()
         self.buf = np.zeros(0, dtype=np.float32)
         self.buf_start = start_sample          # absolute sample index of buf[0]
         self.received = start_sample
@@ -141,6 +212,10 @@ class LiveTranscriber:
     # called from the event loop
     def feed(self, pcm16: bytes):
         self.q.put(np.frombuffer(pcm16, dtype="<i2").astype(np.float32) / 32768.0)
+
+    def flush(self):
+        """Finalise whatever speech is pending (used when the recording is paused)."""
+        self.q.put(_FLUSH)
 
     def close(self):
         """Non-blocking: queued audio is still transcribed, then on_done() runs on the worker thread."""
@@ -155,6 +230,12 @@ class LiveTranscriber:
             try:
                 chunk = self.q.get(timeout=0.3)
             except queue.Empty:
+                continue
+            if chunk is _FLUSH:
+                try:
+                    self._finalize_all()
+                except Exception:
+                    log.exception("live STT flush failed")
                 continue
             if chunk is None:
                 try:
@@ -208,8 +289,9 @@ class LiveTranscriber:
         audio = self.buf[s:e]
         if len(audio) < int(0.3 * SR):
             return
-        lang = self.lang.decide(self.engine.p_korean(audio), len(audio) / SR)
-        text = self.engine.transcribe(audio, lang, beam_size=self.FINAL_BEAM, prompt=self.prompt)
+        dur = len(audio) / SR
+        text, lang = self.engine.transcribe_detect(audio, lambda p: self.lang.decide(p, dur),
+                                                   beam_size=self.FINAL_BEAM, prompt=self.prompt)
         if text:
             self.emit(LiveEvent("final", text, lang, self._ms(s), self._ms(e)))
 
@@ -232,16 +314,22 @@ class LiveTranscriber:
 
 
 def refine(audio: np.ndarray, primary: str, prompt: str = "",
-           progress: Callable[[float], None] | None = None) -> list[dict]:
-    """High-accuracy pass over a whole recording. Returns segments with ms timestamps."""
+           progress: Callable[[float], None] | None = None, cut_ms: list[int] | None = None) -> list[dict]:
+    """High-accuracy pass over a whole recording. Returns segments with ms timestamps.
+
+    Segments are at most ~25 s and never cross a slide turn (`cut_ms`), so each one maps to
+    exactly one slide. Cuts snap to the quietest point nearby so words are not split.
+    """
     engine = Engine.get(config.STT_REFINE_MODEL)
     tracker = LangTracker(primary)
-    groups = group_spans(speech_spans(audio))
+    cuts = sorted({quietest(audio, int(ms * SR / 1000)) for ms in (cut_ms or []) if 0 < ms * SR / 1000 < len(audio)})
+    spans = split_at(speech_spans(audio, max_speech_s=25), cuts)
+    groups = group_spans_bounded(spans, cuts, max_len_s=25)   # fewer, fuller 30 s windows
     out = []
     for i, (s, e) in enumerate(groups):
         chunk = audio[s:e]
-        lang = tracker.decide(engine.p_korean(chunk), len(chunk) / SR)
-        text = engine.transcribe(chunk, lang, beam_size=5, prompt=prompt)
+        dur = len(chunk) / SR
+        text, lang = engine.transcribe_detect(chunk, lambda p: tracker.decide(p, dur), beam_size=5, prompt=prompt)
         if text:
             out.append({"start_ms": int(s * 1000 / SR), "end_ms": int(e * 1000 / SR), "lang": lang, "text": text})
         if progress:

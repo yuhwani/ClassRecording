@@ -17,6 +17,10 @@ export function StartPage() {
   const [source, setSource] = useState<CaptureSource>("mic");
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [micId, setMicId] = useState<string>("");
+  const [deckFile, setDeckFile] = useState<File | null>(null);
+  const [deckFolderName, setDeckFolderName] = useState("");
+  const { data: folderFiles } = useLoad(() => (course?.materials_subdir ? api.folderMaterials(course.id) : Promise.resolve([])),
+    [course?.id, course?.materials_subdir]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -43,6 +47,14 @@ export function StartPage() {
         await api.stop(s.id).catch(() => undefined);
         throw e;
       }
+      // Capture is running; load the deck afterwards (a failure here doesn't stop the recording).
+      try {
+        if (deckFile) await api.uploadDeck(s.id, deckFile);
+        else if (deckFolderName) await api.linkDeck(s.id, deckFolderName);
+      } catch (e) {
+        alert(`강의자료를 불러오지 못했습니다: ${(e as Error).message}
+녹음 화면에서 다시 불러올 수 있습니다.`);
+      }
       nav(`/live/${s.id}`);
     } catch (e) {
       const msg = (e as Error).message;
@@ -55,7 +67,7 @@ export function StartPage() {
   if (rec.active && rec.sessionId) {
     return (
       <div className="page">
-        <h1>녹음 시작</h1>
+        <h1>실시간 녹음</h1>
         <div className="card">
           <p>지금 녹음 중인 수업이 있습니다.</p>
           <button className="btn" onClick={() => nav(`/live/${rec.sessionId}`)}>녹음 화면으로 가기</button>
@@ -66,7 +78,7 @@ export function StartPage() {
 
   return (
     <div className="page narrow">
-      <h1>녹음 시작</h1>
+      <h1>실시간 녹음</h1>
       <div className="card stack">
         <label className="field">
           <span>과목</span>
@@ -117,9 +129,25 @@ export function StartPage() {
             노트북은 음소거해도 됩니다. 단, 영상 플레이어의 음소거 버튼은 누르지 마세요.
           </div>
         )}
+        <div className="field">
+          <span>강의자료 불러오기 <small>(선택)</small></span>
+          <label className="drop">
+            <input type="file" accept=".pdf,.ppt,.pptx,.odp"
+              onChange={(e) => { setDeckFile(e.target.files?.[0] ?? null); setDeckFolderName(""); }} />
+            {deckFile ? `📄 ${deckFile.name}` : "PDF 또는 PPT 파일 선택"}
+          </label>
+          {folderFiles && folderFiles.length > 0 && (
+            <select value={deckFolderName} onChange={(e) => { setDeckFolderName(e.target.value); setDeckFile(null); }}>
+              <option value="">과목 자료 폴더에서 고르기…</option>
+              {folderFiles.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+            </select>
+          )}
+          <small>불러오면 왼쪽에 자료, 오른쪽에 자막이 나오고, 넘기는 페이지가 [ 7-12 ]처럼 자막에 함께 저장됩니다.
+            파일 이름의 숫자(예: Chapter7.pdf → 7)가 챕터 표시가 되며, 녹음 화면에서 바꿀 수 있습니다. 없어도 녹음은 됩니다.</small>
+        </div>
         {err && <div className="error-text">{err}</div>}
         <button className="btn primary big" disabled={!course || busy} onClick={start}>
-          {busy ? "준비 중…" : "● 녹음 시작"}
+          {busy ? "준비 중…" : "● 실시간 녹음 시작"}
         </button>
       </div>
     </div>

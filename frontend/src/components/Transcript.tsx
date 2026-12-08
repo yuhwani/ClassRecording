@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, fmtTime } from "../api/client";
 import type { Bookmark, Lang, Segment } from "../api/types";
 
@@ -9,9 +9,10 @@ interface Props {
   autoScroll?: boolean;
   onSegmentUpdate?: (s: Segment) => void;
   onSeek?: (ms: number) => void;
+  currentSlide?: string | null; // slide for the in-progress (partial) line
 }
 
-export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSegmentUpdate, onSeek }: Props) {
+export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSegmentUpdate, onSeek, currentSlide }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const [busy, setBusy] = useState<number | null>(null);
@@ -43,8 +44,10 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
   return (
     <div className="transcript" ref={box} onScroll={onScroll}>
       {segments.length === 0 && !partial && <div className="empty">아직 받아쓴 내용이 없습니다.</div>}
-      {segments.map((s) => (
-        <div key={s.id} className={`seg${starred(s) ? " starred" : ""}`}>
+      {segments.map((s, i) => (
+        <Fragment key={s.id}>
+        {s.slide && s.slide !== segments[i - 1]?.slide && <div className="slide-head">[ {s.slide} ]</div>}
+        <div className={`seg${starred(s) ? " starred" : ""}`}>
           <button className="ts" onClick={() => onSeek?.(s.start_ms)} disabled={!onSeek} title={onSeek ? "이 시점부터 재생" : undefined}>
             {fmtTime(s.start_ms)}
           </button>
@@ -59,7 +62,11 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
             </button>
           )}
         </div>
+        </Fragment>
       ))}
+      {partial && currentSlide && currentSlide !== segments[segments.length - 1]?.slide && (
+        <div className="slide-head">[ {currentSlide} ]</div>
+      )}
       {partial && (
         <div className="seg partial">
           <span className="ts">…</span>

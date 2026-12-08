@@ -2,6 +2,11 @@ import type {
   AiKind, Bookmark, Course, Job, Lang, Material, Segment, SessionDetail, SessionSummary, Settings, Source,
 } from "./types";
 
+/** Slide label shown in the transcript: "7-12" with a chapter prefix, "12" without. */
+export function slideLabel(prefix: string | null | undefined, page: number): string {
+  return prefix ? `${prefix}-${page}` : String(page);
+}
+
 export class ApiError extends Error {}
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -36,38 +41,21 @@ export const api = {
   session: (id: number) => req<SessionDetail>("GET", `/api/sessions/${id}`),
   stop: (id: number) => req<SessionSummary>("POST", `/api/sessions/${id}/stop`),
   bookmark: (id: number, at_ms: number, note = "") => req<Bookmark>("POST", `/api/sessions/${id}/bookmarks`, { at_ms, note }),
-  uploadMaterials: (id: number, files: File[]) => {
+  uploadDeck: (id: number, file: File, prefix?: string) => {
     const fd = new FormData();
-    files.forEach((f) => fd.append("files", f));
-    return req<Material[]>("POST", `/api/sessions/${id}/materials`, fd);
+    fd.append("file", file);
+    if (prefix !== undefined) fd.append("prefix", prefix);
+    return req<SessionSummary>("POST", `/api/sessions/${id}/deck`, fd);
   },
-  linkMaterials: (id: number, names: string[]) => req<Material[]>("POST", `/api/sessions/${id}/materials/link`, { names }),
+  linkDeck: (id: number, name: string) => req<SessionSummary>("POST", `/api/sessions/${id}/deck/link`, { name }),
+  setDeckPrefix: (id: number, prefix: string) => req<SessionSummary>("PATCH", `/api/sessions/${id}/deck`, { prefix }),
+  deckUrl: (id: number, deck: string) => `/api/sessions/${id}/deck?f=${encodeURIComponent(deck)}`,
 
-  estimate: (id: number, kinds: AiKind[]) =>
-    req<{ usd: number; input_tokens: number; output_tokens: number }>("POST", `/api/sessions/${id}/ai/estimate`, { kinds }),
-  runAi: (id: number, kinds: AiKind[]) => req<Job>("POST", `/api/sessions/${id}/ai`, { kinds }),
+  elaborate: (id: number) => req<Job>("POST", `/api/sessions/${id}/elaborate`),
+  deleteOriginal: (id: number) => req<SessionSummary>("POST", `/api/sessions/${id}/delete-original`),
+  downloadUrl: (id: number, kind: "original" | AiKind) => `/api/sessions/${id}/download/${kind}`,
   translateSegment: (segId: number) => req<Segment>("POST", `/api/segments/${segId}/translate`),
   job: (id: string) => req<Job>("GET", `/api/jobs/${id}`),
-
-  upload: (file: File, courseId: number, date: string, language: Lang, onProgress?: (p: number) => void) =>
-    new Promise<SessionSummary>((resolve, reject) => {
-      // XHR for upload progress (fetch has no upload progress events)
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("course_id", String(courseId));
-      fd.append("date", date);
-      fd.append("language", language);
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/uploads");
-      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
-      xhr.onload = () => {
-        const body = JSON.parse(xhr.responseText || "{}");
-        if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-        else reject(new ApiError(typeof body.detail === "string" ? body.detail : `업로드 실패 (${xhr.status})`));
-      };
-      xhr.onerror = () => reject(new ApiError("업로드 중 연결이 끊겼습니다"));
-      xhr.send(fd);
-    }),
 
   settings: () => req<Settings>("GET", "/api/settings"),
   saveSettings: (patch: Partial<Settings> & { anthropic_key?: string }) => req<Settings>("PUT", "/api/settings", patch),

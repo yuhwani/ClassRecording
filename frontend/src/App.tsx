@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
 import { fmtTime } from "./api/client";
 import { useRecorder } from "./hooks";
@@ -6,21 +7,31 @@ import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SessionsPage } from "./pages/SessionsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StartPage } from "./pages/StartPage";
-import { UploadPage } from "./pages/UploadPage";
 
 export function App() {
   const rec = useRecorder();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("sidebar") === "closed");
+  const toggle = () => {
+    setCollapsed(!collapsed);
+    localStorage.setItem("sidebar", collapsed ? "open" : "closed");
+  };
+
   return (
-    <div className="app">
+    <div className={`app${collapsed ? " collapsed" : ""}`}>
       <nav className="sidebar">
-        <div className="brand">ClassRecording</div>
-        <NavLink to="/" end>● 녹음 시작</NavLink>
-        <NavLink to="/sessions">수업 목록</NavLink>
-        <NavLink to="/upload">파일 업로드</NavLink>
-        <NavLink to="/settings">설정</NavLink>
+        <div className="brand">
+          <button className="side-toggle" onClick={toggle} title={collapsed ? "메뉴 열기" : "메뉴 닫기"}>
+            {collapsed ? "»" : "«"}
+          </button>
+          <span className="label">ClassRecording</span>
+        </div>
+        <NavLink to="/" end title="실시간 녹음"><span className="ico">●</span><span className="label">실시간 녹음</span></NavLink>
+        <NavLink to="/sessions" title="수업 목록"><span className="ico">📚</span><span className="label">수업 목록</span></NavLink>
+        <NavLink to="/settings" title="설정"><span className="ico">⚙️</span><span className="label">설정</span></NavLink>
         {rec.active && rec.sessionId && (
-          <NavLink to={`/live/${rec.sessionId}`} className="now-recording">
-            <span className="rec-dot" /> 녹음 중 {fmtTime(rec.elapsedMs)}
+          <NavLink to={`/live/${rec.sessionId}`} className="now-recording" title="녹음 중">
+            <span className={rec.paused ? "ico" : "rec-dot"}>{rec.paused ? "⏸" : ""}</span>
+            <span className="label">{rec.paused ? "일시정지" : "녹음 중"} {fmtTime(rec.elapsedMs)}</span>
           </NavLink>
         )}
       </nav>
@@ -30,7 +41,6 @@ export function App() {
           <Route path="/live/:id" element={<LivePage />} />
           <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/sessions/:id" element={<SessionDetailPage />} />
-          <Route path="/upload" element={<UploadPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

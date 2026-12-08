@@ -9,9 +9,9 @@ _SETTINGS = DATA_DIR / "settings.json"
 _SECRETS = DATA_DIR / ".secrets.json"
 _lock = threading.Lock()
 
-AI_KINDS = ["correction", "translation", "summary", "key_points", "exam_prep"]
+AI_KINDS = ["summary", "notes"]
 DEFAULTS = {
-    "models": {k: DEFAULT_MODEL for k in AI_KINDS + ["live_translate", "qa"]},
+    "models": {k: DEFAULT_MODEL for k in AI_KINDS + ["live_translate"]},
     "audio_retention": "delete_after_refine",
 }
 
