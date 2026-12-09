@@ -12,5 +12,8 @@ services:
       - ${DATA_DIR:-C:/ClassRecordingData/data}:/data
       - ${MATERIALS_DIR:-./.no-materials}:/materials:ro
       - ${MODELS_DIR:-C:/ClassRecordingData/models}:/models
+      # Extra root certificates (*.crt), e.g. an antivirus that inspects HTTPS (Avast Web Shield).
+      # Windows trusts them, the container doesn't; they are added to its trust store at startup.
+      - ${EXTRA_CA_DIR:-C:/ClassRecordingData/certs}:/usr/local/share/ca-certificates/extra:ro
     restart: unless-stopped
 

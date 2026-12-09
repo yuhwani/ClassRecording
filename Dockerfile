@@ -21,4 +21,5 @@ COPY backend/app ./app
 COPY --from=web /web/dist ./static
 ENV DATA_DIR=/data MODELS_DIR=/models STATIC_DIR=/app/static
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-ping-interval", "20", "--ws-ping-timeout", "60"]
+# update-ca-certificates: trust extra root certificates mounted by docker-compose (see EXTRA_CA_DIR)
+CMD ["sh", "-c", "update-ca-certificates >/dev/null 2>&1; exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 60"]

@@ -198,8 +198,12 @@ def run_task(session_id: int, kind: str):
     s = storage.session_row(session_id)
     d = Path(s["dir"])
     model = settings_store.load()["models"][kind]
-    transcript = storage.transcript_text(transcript_lines(session_id)) if not s["original_deleted"] else ""
+    lines = transcript_lines(session_id) if not s["original_deleted"] else []
+    transcript = storage.transcript_text(lines)
     if not transcript.strip():
+        if lines:
+            raise AIError(f"남은 문장이 없습니다: {len(lines)}문장이 모두 숨김 처리되었습니다 (다른 목소리·수업과 무관). "
+                          "원본 탭의 '숨긴 문장 보기'에서 필요한 문장을 되살린 뒤 다시 누르세요.")
         raise AIError("받아쓴 내용이 없습니다.")
     # Same prefix (materials + transcript) for both tasks: the second call reads it from the prompt cache.
     text, msg = _call(model, _context(s, transcript, d) + [{"type": "text", "text": task_prompt(kind)}])
