@@ -284,14 +284,9 @@ section.card { margin-bottom: 16px; }
 .sf-field { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sf-field select, .sf-field input:not([type="radio"]):not([type="checkbox"]) { min-width: 200px; }
 .sf-field .sf-wide { min-width: 420px; }
-.sf-steps { display: inline-flex; }
-.btn.step { padding: 6px 12px; color: #4a6fc9; font-size: 12px; border-radius: 0; }
-.sf-steps .btn.step:first-child { border-radius: 8px 0 0 8px; }
-.sf-steps .btn.step:last-child { border-radius: 0 8px 8px 0; border-left: none; }
 .sf-radios { gap: 28px; }
-.sf-checks { gap: 10px 26px; }
-.radio, .check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-.radio input, .check input { width: 18px; height: 18px; margin: 0; accent-color: #333; }
+.radio { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.radio input { width: 18px; height: 18px; margin: 0; accent-color: #333; }
 .result-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
 .result-table { width: 100%; border-collapse: collapse; font-size: 14px; }

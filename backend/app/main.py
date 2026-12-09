@@ -31,8 +31,12 @@ def _startup():
     # model loading holds the GIL and would stall WebSocket keepalives mid-connection.
     import threading
     from . import stt
-    from .config import STT_LIVE_MODEL
-    threading.Thread(target=stt.Engine.get, args=(STT_LIVE_MODEL,), daemon=True).start()
+    from .config import STT_LIVE_FINAL_MODEL, STT_LIVE_MODEL
+
+    def preload():
+        for name in dict.fromkeys((STT_LIVE_MODEL, STT_LIVE_FINAL_MODEL)):
+            stt.Engine.get(name)
+    threading.Thread(target=preload, daemon=True).start()
     jobs.resume_pending()
     # sessions that hold nothing (no transcript, no notes) are removed
     for r in db.query(storage.EMPTY_SESSIONS_SQL):

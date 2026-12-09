@@ -215,17 +215,19 @@ class LiveTranscriber:
     A segment is finalised when speech is followed by FINAL_SILENCE seconds of silence, or when it
     grows past MAX_SEGMENT seconds (cut at the longest pause). Partials are greedy decodes of the
     pending speech, at most every PARTIAL_EVERY seconds, skipped when the transcriber is behind.
+    Partials use the fast STT_LIVE_MODEL; finals (what is saved) use the accurate STT_LIVE_FINAL_MODEL.
     """
 
     FINAL_SILENCE = 0.6
     MAX_SEGMENT = 10.0
     PARTIAL_EVERY = 2.0
     CHECK_EVERY = 0.5
-    FINAL_BEAM = 2   # the refine pass after the class does beam 5 with the large model
 
     def __init__(self, primary: str, emit: Callable[[LiveEvent], None], prompt: str = "",
                  start_sample: int = 0, on_done: Callable[[], None] | None = None):
-        self.engine = Engine.get(config.STT_LIVE_MODEL)
+        self.engine = Engine.get(config.STT_LIVE_MODEL)              # partials
+        self.final_engine = Engine.get(config.STT_LIVE_FINAL_MODEL)  # finished sentences (saved)
+        self.final_beam = config.STT_LIVE_FINAL_BEAM
         self.lang = LangTracker(primary)
         self.emit = emit
         self.on_done = on_done
@@ -320,8 +322,8 @@ class LiveTranscriber:
         if len(audio) < int(0.3 * SR):
             return
         dur = len(audio) / SR
-        text, lang = self.engine.transcribe_detect(audio, lambda p: self.lang.decide(p, dur),
-                                                   beam_size=self.FINAL_BEAM, prompt=self.prompt)
+        text, lang = self.final_engine.transcribe_detect(audio, lambda p: self.lang.decide(p, dur),
+                                                         beam_size=self.final_beam, prompt=self.prompt)
         if text and not is_hallucination(text, dur):
             self.emit(LiveEvent("final", text, lang, self._ms(s), self._ms(e)))
 

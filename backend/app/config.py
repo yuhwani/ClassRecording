@@ -19,6 +19,10 @@ STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent 
 
 # STT engine settings. Phase 0 benchmark decides the final values.
 STT_LIVE_MODEL = os.environ.get("STT_LIVE_MODEL", "small")
+# Live captions: the grey in-progress text uses STT_LIVE_MODEL (fast); a finished sentence is
+# transcribed again with STT_LIVE_FINAL_MODEL (accurate), which is what gets saved.
+STT_LIVE_FINAL_MODEL = os.environ.get("STT_LIVE_FINAL_MODEL", "large-v3-turbo")
+STT_LIVE_FINAL_BEAM = int(os.environ.get("STT_LIVE_FINAL_BEAM", "2"))
 STT_REFINE_MODEL = os.environ.get("STT_REFINE_MODEL", "large-v3-turbo")
 STT_DEVICE = os.environ.get("STT_DEVICE", "cpu")
 STT_COMPUTE_TYPE = os.environ.get("STT_COMPUTE_TYPE", "int8")
