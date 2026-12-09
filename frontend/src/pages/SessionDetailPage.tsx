@@ -6,8 +6,10 @@ import { api, fmtTime } from "../api/client";
 import { AI_LABELS, SOURCE_LABELS, STATUS_LABELS, type AiKind, type SessionDetail } from "../api/types";
 import { BackButton } from "../components/BackButton";
 import { NoteDoc } from "../components/NoteDoc";
+import { Transcript } from "../components/Transcript";
 import { TranscriptDoc } from "../components/TranscriptDoc";
-import { useLoad } from "../hooks";
+import { useLoad, useRecorder } from "../hooks";
+import { liveWindow, useLiveWindow } from "../liveWindow";
 
 type Tab = "original" | AiKind;
 const TABS: { key: Tab; label: string }[] = [
@@ -17,11 +19,13 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 const working = (d: SessionDetail) =>
-  !!d.job && (d.job.status === "queued" || d.job.status === "running") || ["recorded", "transcribing"].includes(d.status);
+  !!d.job && (d.job.status === "queued" || d.job.status === "running") || ["recording", "recorded", "transcribing"].includes(d.status);
 
 export function SessionDetailPage() {
   const id = Number(useParams().id);
   const nav = useNavigate();
+  const rec = useRecorder();
+  const liveWin = useLiveWindow();
   const { data: s, error: loadErr, reload, setData } = useLoad(() => api.session(id), [id], working, 3000);
   const { data: settings } = useLoad(api.settings, []);
   const { data: templates } = useLoad(api.templates, []);
@@ -45,6 +49,8 @@ export function SessionDetailPage() {
   const transcribing = ["recording", "recorded", "transcribing"].includes(s.status);
   const deleted = !!s.original_deleted;
   const elaborating = jobRunning && s.job?.kind === "elaborate";
+  const recording = s.status === "recording";
+  const recordingHere = rec.active && rec.sessionId === id; // this window holds the recorder: show its lines at once
 
   const seek = (ms: number) => {
     if (!audio.current) return;
@@ -108,7 +114,23 @@ export function SessionDetailPage() {
       )}
       {err && <div className="banner error">{err}</div>}
 
-      {s.audio_available && !deleted && <audio ref={audio} controls src={`/api/sessions/${id}/audio`} className="player" />}
+      {recording && (
+        recordingHere ? (
+          <div className="banner live-banner">
+            <span className={rec.paused ? "paused-dot" : "rec-dot"}>{rec.paused ? "⏸" : ""}</span>
+            <strong>{rec.paused ? "일시정지" : "녹음 중"} {fmtTime(rec.elapsedMs)}</strong>
+            <span className="muted">녹음 화면은 새 창에 있습니다. 이 창에서는 다른 페이지로 가도 녹음이 계속되고, 원본이 아래에 실시간으로 쌓입니다.</span>
+            <span className="spacer" />
+            <button className="btn primary" onClick={() => liveWindow.open(id)}>{liveWin === id ? "녹음 창 보기" : "녹음 창 열기"}</button>
+          </div>
+        ) : (
+          <div className="banner">
+            녹음이 멈춘 상태입니다 (녹음하던 창을 닫았거나 새로고침했습니다). 녹음 화면에서 이어서 녹음하거나 끝낼 수 있습니다.
+            <button className="btn tiny" onClick={() => nav(`/live/${id}`)}>녹음 화면 열기</button>
+          </div>
+        )
+      )}
+      {s.audio_available && !deleted && !recording && <audio ref={audio} controls src={`/api/sessions/${id}/audio`} className="player" />}
 
       <div className="doc-tabs">
         {TABS.map((t) => (
@@ -156,9 +178,14 @@ export function SessionDetailPage() {
                   </label>
                 </div>
               )}
+              {recording ? (
+                <Transcript segments={recordingHere ? rec.segments : s.segments} partial={recordingHere ? rec.partial : null}
+                  bookmarks={s.bookmarks} autoScroll />
+              ) : (
               <TranscriptDoc segments={s.segments} bookmarks={s.bookmarks} onSeek={s.audio_available ? seek : undefined}
                 showHidden={showHidden} editable={!transcribing}
                 onSegmentUpdate={(seg) => setData({ ...s, segments: s.segments.map((x) => (x.id === seg.id ? seg : x)) })} />
+              )}
             </>
           )}
         </>

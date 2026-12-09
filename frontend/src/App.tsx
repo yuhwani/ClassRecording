@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
 import { fmtTime } from "./api/client";
+import { Popout } from "./components/Popout";
 import { useRecorder } from "./hooks";
-import { LivePage } from "./pages/LivePage";
+import { liveWindow, useLiveWindow } from "./liveWindow";
+import { LivePage, LiveScreen } from "./pages/LivePage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SessionsPage } from "./pages/SessionsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -10,6 +12,16 @@ import { StartPage } from "./pages/StartPage";
 
 export function App() {
   const rec = useRecorder();
+  const liveWin = useLiveWindow();
+  const recording = rec.active && !!rec.sessionId;
+
+  // the recording lives in this window: warn before closing or reloading it
+  useEffect(() => {
+    if (!recording) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [recording]);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("sidebar") === "closed");
   const toggle = () => {
     setCollapsed(!collapsed);
@@ -29,7 +41,7 @@ export function App() {
         <NavLink to="/sessions" title="수업 목록"><span className="ico">📚</span><span className="label">수업 목록</span></NavLink>
         <NavLink to="/settings" title="설정"><span className="ico">⚙️</span><span className="label">설정</span></NavLink>
         {rec.active && rec.sessionId && (
-          <NavLink to={`/live/${rec.sessionId}`} className="now-recording" title="녹음 중">
+          <NavLink to={`/sessions/${rec.sessionId}`} className="now-recording" title="녹음 중 (원본 보기)">
             <span className={rec.paused ? "ico" : "rec-dot"}>{rec.paused ? "⏸" : ""}</span>
             <span className="label">{rec.paused ? "일시정지" : "녹음 중"} {fmtTime(rec.elapsedMs)}</span>
           </NavLink>
@@ -44,6 +56,12 @@ export function App() {
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>
+      {liveWin !== null && (
+        <Popout key={liveWin} title="녹음 중 · ClassRecording" onClose={() => liveWindow.close()}
+          onBlocked={() => liveWindow.close()}>
+          <div className="live popout"><LiveScreen id={liveWin} inPopup /></div>
+        </Popout>
+      )}
     </div>
   );
 }

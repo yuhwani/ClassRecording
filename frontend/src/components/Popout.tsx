@@ -6,19 +6,30 @@ export const POPOUT_NAME = "classrecording-live";
 export const POPOUT_FEATURES = "width=1440,height=900";
 
 /**
- * Opens the (empty) popup window right inside a click, while the browser still allows popups.
+ * Opens the popup window right inside a click, while the browser still allows popups.
  * <Popout> later takes the same named window over. Returns null if the popup was blocked.
+ * keep: the window already shows the recording screen, so only return it (don't blank it).
  */
-export function preopenPopout(): Window | null {
+export function preopenPopout(keep = false): Window | null {
   const w = window.open("", POPOUT_NAME, POPOUT_FEATURES);
-  if (w) w.document.body.innerHTML = '<p style="font-family:sans-serif;padding:2rem;color:#666">녹음 화면 준비 중…</p>';
+  if (w && !keep) w.document.body.innerHTML = '<p style="font-family:sans-serif;padding:2rem;color:#666">녹음 화면 준비 중…</p>';
   return w;
 }
 
+/** Copy this document's styles into the popup (Vite injects <style> in dev, <link> in production). */
+function copyStyles(w: Window) {
+  w.document.head.querySelectorAll("link[rel=stylesheet], style").forEach((n) => n.remove());
+  document.querySelectorAll('link[rel="stylesheet"], style').forEach((n) => {
+    const c = n.cloneNode(true) as HTMLElement;
+    if (n instanceof HTMLLinkElement) (c as HTMLLinkElement).href = n.href;
+    w.document.head.appendChild(c);
+  });
+}
+
 /**
- * Renders children into a separate browser window. The window is driven by this page,
- * so the recording (which lives here) keeps going whether the popup is open or closed.
- * Returns null and calls onBlocked if the browser blocked the popup.
+ * Renders children into the separate recording window. The window is driven by this page, so the
+ * recording (which lives here) keeps going whether the popup is open or closed. Closing this page
+ * closes the popup too (it could not work without it). Calls onBlocked if the popup was blocked.
  */
 export function Popout({ title, onClose, onBlocked, children }: {
   title: string; onClose: () => void; onBlocked: () => void; children: ReactNode;
@@ -32,13 +43,7 @@ export function Popout({ title, onClose, onBlocked, children }: {
       return;
     }
     w.document.title = title;
-    w.document.head.innerHTML = "";
-    // copy the app's styles (Vite injects <style> in dev, <link> in production)
-    document.querySelectorAll('link[rel="stylesheet"], style').forEach((n) => {
-      const c = n.cloneNode(true) as HTMLElement;
-      if (n instanceof HTMLLinkElement) (c as HTMLLinkElement).href = n.href;
-      w.document.head.appendChild(c);
-    });
+    copyStyles(w);
     w.document.body.innerHTML = "";
     w.document.body.className = "popout-body";
     blockStrayDrops(w);
@@ -48,9 +53,12 @@ export function Popout({ title, onClose, onBlocked, children }: {
     setRoot(div);
 
     const closed = () => onClose();
+    const closeIt = () => w.close();
     w.addEventListener("pagehide", closed);
+    window.addEventListener("pagehide", closeIt);
     return () => {
       w.removeEventListener("pagehide", closed);
+      window.removeEventListener("pagehide", closeIt);
       w.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

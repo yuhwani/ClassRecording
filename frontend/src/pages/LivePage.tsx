@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fmtTime, slideLabel } from "../api/client";
 import type { Bookmark, SessionDetail, Settings } from "../api/types";
 import type { CaptureSource } from "../audio/capture";
@@ -7,10 +7,10 @@ import { recorder, type RecorderState } from "../audio/recorder";
 import { BackButton } from "../components/BackButton";
 import { LevelMeter } from "../components/LevelMeter";
 import { PdfViewer } from "../components/PdfViewer";
-import { Popout } from "../components/Popout";
 import { Transcript } from "../components/Transcript";
 import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
 import { useLoad, useRecorder } from "../hooks";
+import { liveWindow, useLiveWindow } from "../liveWindow";
 
 const CONN_LABEL = { connecting: "연결 중", open: "저장 중", reconnecting: "재연결 중 (녹음은 계속됨)", closed: "연결 안 됨" };
 
@@ -20,8 +20,30 @@ function ask(e: MouseEvent, msg: string) {
   return w.confirm(msg);
 }
 
+/** /live/:id: the recording screen in this window, unless it is already open in the recording window. */
 export function LivePage() {
   const id = Number(useParams().id);
+  const liveWin = useLiveWindow();
+  if (liveWin === id) {
+    return (
+      <div className="page">
+        <h1>녹음 화면</h1>
+        <div className="card stack-sm">
+          <p>녹음 화면은 새 창에서 열려 있습니다. 이 창에서는 다른 페이지로 가도 녹음이 계속됩니다 (이 창을 닫거나 새로고침하지만 마세요).</p>
+          <div className="row">
+            <button className="btn primary" onClick={() => liveWindow.open(id)}>녹음 창 보기</button>
+            <Link className="btn" to={`/sessions/${id}`}>원본 보기</Link>
+            <button className="btn ghost" onClick={() => liveWindow.close()}>이 창에서 보기</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return <div className="page live"><LiveScreen id={id} inPopup={false} /></div>;
+}
+
+/** The recording screen of one session: shown in the recording window or, as a fallback, in a page. */
+export function LiveScreen({ id, inPopup }: { id: number; inPopup: boolean }) {
   const nav = useNavigate();
   const rec = useRecorder();
   const { data: session, reload } = useLoad(() => api.session(id), [id]);
@@ -29,13 +51,6 @@ export function LivePage() {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [page, setPage] = useState(1);
   const [showTranscript, setShowTranscript] = useState(true);
-  // opened from 실시간 녹음 시작: the start click already opened the popup window
-  const loc = useLocation();
-  const [popout, setPopout] = useState<boolean>(!!(loc.state as { popout?: boolean } | null)?.popout);
-  // forget it, so reloading this page doesn't try to open a popup without a click (it would be blocked)
-  useEffect(() => {
-    if (loc.state) nav(loc.pathname, { replace: true, state: null });
-  }, [loc, nav]);
   const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const mine = rec.sessionId === id;
@@ -60,18 +75,21 @@ export function LivePage() {
 
   const onPage = useCallback((p: number) => setPage(p), []);
 
-  if (!session) return <div className="page">불러오는 중…</div>;
+  if (!session) return <div className="card">불러오는 중…</div>;
 
   if (session.status !== "recording" && !mine) {
     return (
-      <div className="page">
-        <BackButton />
+      <>
+        {!inPopup && <BackButton />}
         <h1>{session.course_name} · {session.date}</h1>
-        <div className="card">
+        <div className="card stack-sm">
           <p>이 수업은 녹음이 끝났습니다.</p>
-          <Link className="btn" to={`/sessions/${id}`}>수업 보기</Link>
+          <div className="row">
+            <Link className="btn" to={`/sessions/${id}`}>수업 보기</Link>
+            {inPopup && <button className="btn ghost" onClick={() => liveWindow.close()}>창 닫기</button>}
+          </div>
         </div>
-      </div>
+      </>
     );
   }
 
@@ -94,7 +112,7 @@ export function LivePage() {
     setStopping(true);
     try {
       await recorder.stop();
-      setPopout(false);
+      liveWindow.close();
       nav(`/sessions/${id}`);
     } catch (er) {
       setErr((er as Error).message);
@@ -123,31 +141,17 @@ export function LivePage() {
     }
   };
 
-  const ws = (
+  return (
     <Workspace session={session} rec={rec} mine={mine} settings={settings} page={page} onPage={onPage}
       label={label} showTranscript={showTranscript} setShowTranscript={setShowTranscript}
-      bookmarks={bookmarks} err={err} stopping={stopping} inPopup={popout}
+      bookmarks={bookmarks} err={err} stopping={stopping} inPopup={inPopup}
       onStar={star} onStop={stop} onLoadDeck={loadDeck} onPrefix={changePrefix} onResume={resume}
-      onPopout={() => setPopout(true)} onPopin={() => setPopout(false)}
-      onEndWithoutRecorder={async () => { await api.stop(id); nav(`/sessions/${id}`); }} />
-  );
-
-  if (!popout) return <div className="page live">{ws}</div>;
-  return (
-    <div className="page">
-      <h1>{session.course_name}</h1>
-      <div className="card stack-sm">
-        <p>녹음 화면을 새 창에서 보고 있습니다. 이 창은 닫지 말고 두세요 (최소화는 괜찮습니다).</p>
-        <div className="row">
-          {mine && rec.active && <span className="timer">{rec.paused ? "일시정지" : fmtTime(rec.elapsedMs)}</span>}
-          <button className="btn" onClick={() => setPopout(false)}>이 창으로 돌아오기</button>
-        </div>
-      </div>
-      <Popout title={`${session.course_name} · 녹음`} onClose={() => setPopout(false)}
-        onBlocked={() => { setPopout(false); setErr("팝업이 차단되었습니다. 주소창 오른쪽의 팝업 차단 아이콘에서 허용해 주세요."); }}>
-        <div className="live popout">{ws}</div>
-      </Popout>
-    </div>
+      onPopout={() => {
+        if (liveWindow.open(id)) nav(`/sessions/${id}`);
+        else setErr("팝업이 차단되었습니다. 주소창 오른쪽의 팝업 차단 아이콘에서 허용해 주세요.");
+      }}
+      onPopin={() => { liveWindow.close(); nav(`/live/${id}`); }}
+      onEndWithoutRecorder={async () => { await api.stop(id); liveWindow.close(); nav(`/sessions/${id}`); }} />
   );
 }
 

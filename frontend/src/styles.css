@@ -325,3 +325,4 @@ section.card { margin-bottom: 16px; }
   background: rgba(47, 111, 237, 0.10); border: 3px dashed var(--accent); border-radius: var(--radius);
   font-size: 20px; font-weight: 700; color: var(--accent); pointer-events: none;
 }
+.live-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-color: #f3c0bc; background: #fff5f4; }

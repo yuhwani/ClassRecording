@@ -6,6 +6,7 @@ probability exceeds SWITCH_THRESHOLD (STICKY_THRESHOLD once we're already away f
 Segments shorter than MIN_LID_SECONDS keep the current language.
 """
 import logging
+import re
 import queue
 import threading
 import time
@@ -25,22 +26,33 @@ SR = config.SAMPLE_RATE
 SWITCH_THRESHOLD = 0.8
 STICKY_THRESHOLD = 0.6
 MIN_LID_SECONDS = 1.0
+SHORT_LID_SECONDS = 3.0
+SHORT_SWITCH_THRESHOLD = 0.95
+
+
+# Subtitle credits and broadcast tags Whisper learned from video subtitles. Nobody says these in a
+# lecture, so a piece containing one is dropped whatever its length.
+CREDITS_RE = re.compile(r"자막\s*(제공|by|:)|subtitles?\s+by|(MBC|KBS|SBS|YTN)\s*뉴스|구독과?\s*좋아요|"
+                        r"시청\s*해\s*주셔서|amara\.org", re.IGNORECASE)
 
 
 def _join(segs) -> str:
     """Join decoded pieces, dropping likely hallucinations: Whisper invents text such as "감사합니다"
     on near-silent audio; those pieces have a high no-speech probability and low confidence."""
-    return " ".join(x.text.strip() for x in segs if not (x.no_speech_prob > 0.6 and x.avg_logprob < -0.7)).strip()
+    return " ".join(x.text.strip() for x in segs
+                    if not (x.no_speech_prob > 0.6 and x.avg_logprob < -0.7) and not CREDITS_RE.search(x.text)).strip()
 
 
 # Whisper's stock phrases on silence or noise (it learned them from video subtitles).
 HALLUCINATIONS = {"감사합니다", "시청해주셔서 감사합니다", "시청해 주셔서 감사합니다", "구독과 좋아요 부탁드립니다",
-                  "다음 영상에서 만나요", "MBC 뉴스", "thank you", "thanks for watching", "you"}
+                  "다음 영상에서 만나요", "다음 시간에 만나요", "MBC 뉴스", "thank you", "thanks for watching",
+                  "thank you for watching", "you", "we'll see you next time", "see you next time", "bye", "bye-bye"}
 
 
 def is_hallucination(text: str, dur_s: float) -> bool:
-    """A short piece whose whole text is one of Whisper's stock phrases."""
-    return dur_s < 2.0 and text.strip(" .!?~").lower() in HALLUCINATIONS
+    """A short piece whose whole text is one of Whisper's stock phrases (video endings, thanks)."""
+    norm = re.sub(r"[\s.!?~,]+", " ", text).strip().lower()
+    return dur_s < 4.0 and norm in HALLUCINATIONS
 
 
 class Engine:
@@ -115,6 +127,8 @@ class LangTracker:
             return self.current
         p_other = (1 - p_ko) if self.current == "ko" else p_ko
         need = STICKY_THRESHOLD if self.current != self.primary else SWITCH_THRESHOLD
+        if duration < SHORT_LID_SECONDS and self.current == self.primary:
+            need = SHORT_SWITCH_THRESHOLD  # a short, often quiet bit is a weak sign of a language change
         if p_other > need:
             self.current = "en" if self.current == "ko" else "ko"
         return self.current

@@ -6,6 +6,7 @@ import { ensureMicPermission, listMics, type CaptureSource } from "../audio/capt
 import { recorder } from "../audio/recorder";
 import { CoursePicker } from "../components/CoursePicker";
 import { preopenPopout } from "../components/Popout";
+import { liveWindow } from "../liveWindow";
 import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
 import { useLoad, useRecorder } from "../hooks";
 
@@ -63,7 +64,13 @@ export function StartPage() {
 녹음 화면에서 다시 불러올 수 있습니다.`);
       }
       if (source === "tab") popup = preopenPopout();
-      nav(`/live/${s.id}`, { state: { popout: !!popup } });
+      // recording screen in its own window; this window shows the session (원본 as it is written)
+      if (popup) {
+        liveWindow.adopt(s.id);
+        nav(`/sessions/${s.id}`);
+      } else {
+        nav(`/live/${s.id}`);
+      }
     } catch (e) {
       popup?.close();
       const msg = (e as Error).message;
@@ -77,9 +84,12 @@ export function StartPage() {
     return (
       <div className="page">
         <h1>실시간 녹음</h1>
-        <div className="card">
+        <div className="card stack-sm">
           <p>지금 녹음 중인 수업이 있습니다.</p>
-          <button className="btn" onClick={() => nav(`/live/${rec.sessionId}`)}>녹음 화면으로 가기</button>
+          <div className="row">
+            <button className="btn primary" onClick={() => rec.sessionId && liveWindow.open(rec.sessionId)}>녹음 창 보기</button>
+            <button className="btn" onClick={() => nav(`/sessions/${rec.sessionId}`)}>원본 보기</button>
+          </div>
         </div>
       </div>
     );
