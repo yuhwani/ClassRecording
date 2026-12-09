@@ -245,9 +245,10 @@ class LiveTranscriber:
     def feed(self, pcm16: bytes):
         self.q.put(np.frombuffer(pcm16, dtype="<i2").astype(np.float32) / 32768.0)
 
-    def flush(self):
-        """Finalise whatever speech is pending (used when the recording is paused)."""
-        self.q.put(_FLUSH)
+    def flush(self, on_done: Callable[[], None] | None = None):
+        """Finalise whatever speech is pending (pause, or the end of the recording).
+        on_done runs on the worker thread once every earlier chunk has been transcribed."""
+        self.q.put(_FLUSH if on_done is None else (_FLUSH, on_done))
 
     def close(self):
         """Non-blocking: queued audio is still transcribed, then on_done() runs on the worker thread."""
@@ -263,11 +264,13 @@ class LiveTranscriber:
                 chunk = self.q.get(timeout=0.3)
             except queue.Empty:
                 continue
-            if chunk is _FLUSH:
+            if chunk is _FLUSH or (isinstance(chunk, tuple) and chunk[0] is _FLUSH):
                 try:
                     self._finalize_all()
                 except Exception:
                     log.exception("live STT flush failed")
+                if isinstance(chunk, tuple):
+                    chunk[1]()
                 continue
             if chunk is None:
                 try:

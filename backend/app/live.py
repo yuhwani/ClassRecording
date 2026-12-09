@@ -129,6 +129,10 @@ async def handle(ws: WebSocket, session_id: int):
                     live.set_slide(data.get("page", 0), data.get("label", ""))
                 elif data.get("type") == "pause":
                     live.transcriber.flush()
+                elif data.get("type") == "finish":
+                    # Stop pressed: transcribe the audio still queued, then tell the client the last
+                    # sentence is out so it can end the session without losing it on screen.
+                    live.transcriber.flush(lambda: live._send({"type": "finished"}))
     except WebSocketDisconnect:
         pass
     finally:

@@ -216,7 +216,7 @@ function Workspace(p: WsProps) {
                 onChange={(e) => recorder.setLiveTranslate(e.target.checked)} />
               실시간 번역
             </label>
-            <button className="btn danger" onClick={p.onStop} disabled={p.stopping}>{p.stopping ? "저장 중…" : "■ 녹음 끝"}</button>
+            <button className="btn danger" onClick={p.onStop} disabled={p.stopping}>{p.stopping ? (rec.finishing ? "마지막 문장 정리 중…" : "저장 중…") : "■ 녹음 끝"}</button>
           </div>
         ) : (
           <div className="live-controls">

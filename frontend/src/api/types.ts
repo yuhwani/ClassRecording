@@ -115,7 +115,8 @@ export type LiveEvent =
   | { type: "final"; segment: Segment }
   | { type: "translation"; segment_id: number; text_ko: string }
   | { type: "status"; received_ms: number; stt_lag_ms: number }
-  | { type: "error"; code: string; message: string };
+  | { type: "error"; code: string; message: string }
+  | { type: "finished" };
 
 export const AI_LABELS: Record<AiKind, string> = {
   summary: "요약 노트",

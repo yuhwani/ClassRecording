@@ -21,6 +21,7 @@ export class LiveConnection {
   private retry = 0;
   private liveTranslate = false;
   private pending: unknown[] = []; // control messages sent while disconnected (slide turns, pause)
+  private onFinished: (() => void) | null = null;
 
   constructor(
     private sessionId: number,
@@ -50,6 +51,10 @@ export class LiveConnection {
         for (const f of this.frames) if (f.start >= this.serverHas) ws.send(f.pcm);
         for (const m of this.pending) ws.send(JSON.stringify(m));
         this.pending = [];
+        return;
+      }
+      if (ev.type === "finished") {
+        this.onFinished?.();
         return;
       }
       if (ev.type === "status") {
@@ -104,6 +109,17 @@ export class LiveConnection {
       if (this.serverHas >= this.nextStart) return;
       await new Promise((r) => setTimeout(r, 300));
     }
+  }
+
+  /** Ask the server to transcribe what it still has queued; resolves when the last sentence is out
+   *  (finals arrive through onEvent before this) or after the timeout. */
+  finish(timeoutMs = 90000): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(t); this.onFinished = null; resolve(); };
+      const t = setTimeout(done, timeoutMs);
+      this.onFinished = done;
+      this.sendControl({ type: "finish" });
+    });
   }
 
   close() {

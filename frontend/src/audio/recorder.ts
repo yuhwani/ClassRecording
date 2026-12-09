@@ -18,11 +18,12 @@ export interface RecorderState {
   liveTranslate: boolean;
   error: string | null;
   notice: string | null;
+  finishing: boolean; // stop pressed: the last sentences are still being transcribed
 }
 
 const initial: RecorderState = {
   sessionId: null, source: null, active: false, paused: false, slide: null, segments: [], partial: null, level: 0, conn: "closed",
-  elapsedMs: 0, sttLagMs: 0, liveTranslate: false, error: null, notice: null,
+  elapsedMs: 0, sttLagMs: 0, liveTranslate: false, error: null, notice: null, finishing: false,
 };
 
 /**
@@ -114,12 +115,14 @@ class Recorder {
     this.set({ segments: this.state.segments.map((s) => (s.id === seg.id ? seg : s)) });
   }
 
-  /** Stop capturing, make sure the server has every frame, then end the session. */
+  /** Stop capturing, make sure the server has every frame and has transcribed it, then end the session. */
   async stop() {
     const id = this.state.sessionId;
     this.capture?.stop();
     this.capture = null;
+    this.set({ finishing: true, level: 0 });
     await this.conn?.flush();
+    await this.conn?.finish();
     this.conn?.close();
     this.conn = null;
     void this.wakeLock?.release();
