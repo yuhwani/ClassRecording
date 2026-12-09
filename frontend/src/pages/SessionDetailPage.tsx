@@ -10,6 +10,7 @@ import { Transcript } from "../components/Transcript";
 import { TranscriptDoc } from "../components/TranscriptDoc";
 import { useLoad, useRecorder } from "../hooks";
 import { liveWindow, useLiveWindow } from "../liveWindow";
+import { Icon } from "../components/Icon";
 
 type Tab = "original" | AiKind;
 const TABS: { key: Tab; label: string }[] = [
@@ -99,7 +100,7 @@ export function SessionDetailPage() {
             {s.duration_s > 0 && <span>{fmtTime(s.duration_s * 1000)}</span>}
             <span className={`status status-${s.status}`}>{STATUS_LABELS[s.status]}</span>
             {s.deck && (
-              <a className="small" href={api.deckUrl(s.id, s.deck)} target="_blank" rel="noreferrer">📄 {s.deck}</a>
+              <a href={api.deckUrl(s.id, s.deck)} target="_blank" rel="noreferrer" className="small row-ico"><Icon name="file" size={14} /> {s.deck}</a>
             )}
           </div>
         </div>
@@ -116,7 +117,7 @@ export function SessionDetailPage() {
       {recording && (
         recordingHere ? (
           <div className="banner live-banner">
-            <span className={rec.paused ? "paused-dot" : "rec-dot"}>{rec.paused ? "⏸" : ""}</span>
+            <span className={rec.paused ? "paused-dot" : "rec-dot"}>{rec.paused ? <Icon name="pause" size={12} /> : null}</span>
             <strong>{rec.paused ? "일시정지" : "녹음 중"} {fmtTime(rec.elapsedMs)}</strong>
             <span className="muted">녹음 화면은 새 창에 있습니다. 이 창에서는 다른 페이지로 가도 녹음이 계속되고, 원본이 아래에 실시간으로 쌓입니다.</span>
             <span className="spacer" />
@@ -146,10 +147,10 @@ export function SessionDetailPage() {
             <button className="btn primary" onClick={elaborate}
               disabled={s.elaborated || elaborating || deleted || transcribing || jobRunning || !settings?.anthropic_key_set}
               title={elaborateHint}>
-              {s.elaborated ? "✓ 구체화 완료" : elaborating ? "구체화 중…" : "✨ 구체화 시작"}
+              {s.elaborated ? <><Icon name="check" /> 구체화 완료</> : elaborating ? "구체화 중…" : <><Icon name="sparkles" /> 구체화 시작</>}
             </button>
             <button className="btn danger-outline" onClick={deleteOriginal} disabled={deleted || transcribing || jobRunning}>
-              {deleted ? "✓ 원본 삭제됨" : "🗑 원본 삭제"}
+              {deleted ? <><Icon name="check" /> 원본 삭제됨</> : <><Icon name="trash" /> 원본 삭제</>}
             </button>
             <span className="muted small">
               {s.elaborated ? "요약 노트와 정리 노트가 만들어졌습니다."

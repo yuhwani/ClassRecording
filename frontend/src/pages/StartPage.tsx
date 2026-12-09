@@ -8,6 +8,7 @@ import { preopenPopout } from "../components/Popout";
 import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
 import { useLoad, useRecorder } from "../hooks";
 import { liveWindow } from "../liveWindow";
+import { Icon } from "../components/Icon";
 
 /**
  * 실시간 녹음: folders (one per course) that can be made, renamed and deleted. Inside a folder,
@@ -33,7 +34,7 @@ export function StartPage() {
     <div className="page">
       <div className="crumbs">
         <button className={`crumb${folder ? "" : " here"}`} onClick={() => openFolder(null)}>실시간 녹음</button>
-        {folder && <><span className="crumb-sep">›</span><span className="crumb here">📁 {folder.name}</span></>}
+        {folder && <><span className="crumb-sep">›</span><span className="crumb here">{folder.name}</span></>}
       </div>
 
       {recording && (
@@ -108,15 +109,15 @@ function FolderGrid({ courses, onOpen, onChanged }: { courses: Course[]; onOpen:
         ) : (
           <div key={c.id} className="folder-card" role="button" tabIndex={0} onClick={() => onOpen(c.id)}
             onKeyDown={(e) => e.key === "Enter" && onOpen(c.id)}>
-            <div className="folder-icon">📁</div>
+            <div className="folder-icon"><Icon name="folder" size={22} /></div>
             <div className="folder-name">{c.name}</div>
             <div className="muted small">
               {c.session_count ? `녹음 ${c.session_count}개 · 최근 ${dayLabel(c.last_date!)}` : "비어 있음"}
             </div>
             <span className={`lang lang-${c.language} folder-lang`}>{c.language === "ko" ? "한국어" : "영어"}</span>
             <div className="folder-actions" onClick={(e) => e.stopPropagation()}>
-              <button className="btn tiny ghost" onClick={() => setRenaming(c.id)} title="이름 바꾸기">✏️</button>
-              <button className="btn tiny ghost" onClick={() => remove(c)} title="삭제">🗑</button>
+              <button className="btn tiny ghost" onClick={() => setRenaming(c.id)} title="이름 바꾸기"><Icon name="pencil" size={14} /></button>
+              <button className="btn tiny ghost" onClick={() => remove(c)} title="삭제"><Icon name="trash" size={14} /></button>
             </div>
           </div>
         ))}
@@ -186,12 +187,12 @@ function FolderView({ folder, recording, onChanged, onDeleted }: {
               }
             }} />
         ) : (
-          <h1>📁 {folder.name}</h1>
+          <h1 className="title-ico"><span className="folder-icon sm"><Icon name="folder" size={18} /></span>{folder.name}</h1>
         )}
         {!renaming && (
           <div className="row">
-            <button className="btn" onClick={() => setRenaming(true)}>✏️ 이름 바꾸기</button>
-            <button className="btn danger-outline" onClick={remove}>🗑 폴더 삭제</button>
+            <button className="btn" onClick={() => setRenaming(true)}><Icon name="pencil" /> 이름 바꾸기</button>
+            <button className="btn danger-outline" onClick={remove}><Icon name="trash" /> 폴더 삭제</button>
           </div>
         )}
       </div>
@@ -229,7 +230,7 @@ function FolderView({ folder, recording, onChanged, onDeleted }: {
   );
 }
 
-const Mark = ({ on }: { on: boolean }) => <td className="c">{on ? <span className="mark-on">✓</span> : <span className="doc-off">-</span>}</td>;
+const Mark = ({ on }: { on: boolean }) => <td className="c">{on ? <span className="mark-on"><Icon name="check" size={14} /></span> : <span className="doc-off">-</span>}</td>;
 
 function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean }) {
   const nav = useNavigate();
@@ -312,11 +313,11 @@ function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean 
         <span>소리 가져올 곳</span>
         <div className="choice">
           <button className={`choice-item${source === "mic" ? " on" : ""}`} onClick={() => setSource("mic")}>
-            <strong>🎙️ 마이크</strong>
+            <strong><Icon name="mic" /> 마이크</strong>
             <small>강의실 대면 수업</small>
           </button>
           <button className={`choice-item${source === "tab" ? " on" : ""}`} onClick={() => setSource("tab")}>
-            <strong>🔊 노트북 소리 (탭 공유)</strong>
+            <strong><Icon name="speaker" /> 노트북 소리 (탭 공유)</strong>
             <small>노트북에서 틀어놓은 온라인 강의</small>
           </button>
         </div>
@@ -341,7 +342,7 @@ function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean 
         <label className={`drop${deckDrop.over ? " over" : ""}`} {...deckDrop.handlers}>
           <input type="file" accept={DECK_ACCEPT}
             onChange={(e) => { setDeckFile(e.target.files?.[0] ?? null); setDeckFolderName(""); }} />
-          {deckFile ? `📄 ${deckFile.name}` : "PDF·PPT 파일을 여기로 끌어다 놓거나 눌러서 선택"}
+          {deckFile ? <><Icon name="file" /> {deckFile.name}</> : "PDF·PPT 파일을 여기로 끌어다 놓거나 눌러서 선택"}
         </label>
         {folderFiles && folderFiles.length > 0 && (
           <select value={deckFolderName} onChange={(e) => { setDeckFolderName(e.target.value); setDeckFile(null); }}>
@@ -355,7 +356,7 @@ function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean 
       {err && <div className="error-text">{err}</div>}
       <button className="btn primary big" disabled={busy || disabled} onClick={start}
         title={disabled ? "지금 녹음을 끝낸 뒤에 시작할 수 있습니다" : undefined}>
-        {busy ? "준비 중…" : "● 녹음 시작"}
+        {busy ? "준비 중…" : <><Icon name="record" size={18} /> 녹음 시작</>}
       </button>
       <small className="muted">녹음과 노트는 이 폴더({folder.name})에 저장됩니다.</small>
     </section>

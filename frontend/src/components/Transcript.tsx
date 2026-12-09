@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, fmtTime } from "../api/client";
 import { HIDDEN_LABELS, type Bookmark, type Lang, type Segment } from "../api/types";
+import { Icon } from "./Icon";
 
 interface Props {
   segments: Segment[];
@@ -67,7 +68,7 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
       )}
       {err && <div className="error-text">{err}</div>}
       {autoScroll && !follow && (
-        <button className="btn tiny follow" onClick={() => setFollow(true)}>↓ 최신 자막으로</button>
+        <button className="btn tiny follow" onClick={() => setFollow(true)}><Icon name="arrowDown" size={14} /> 최신 자막으로</button>
       )}
     </div>
   );

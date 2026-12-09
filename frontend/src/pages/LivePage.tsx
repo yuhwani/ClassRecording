@@ -11,6 +11,7 @@ import { Transcript } from "../components/Transcript";
 import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
 import { useLoad, useRecorder } from "../hooks";
 import { liveWindow, useLiveWindow } from "../liveWindow";
+import { Icon } from "../components/Icon";
 
 const CONN_LABEL = { connecting: "연결 중", open: "저장 중", reconnecting: "재연결 중 (녹음은 계속됨)", closed: "연결 안 됨" };
 
@@ -193,7 +194,7 @@ function Workspace(p: WsProps) {
   return (
     <div className="ws" {...deckDrop.handlers}>
       {deckDrop.over && (
-        <div className="drop-overlay">📄 여기에 놓으면 강의자료로 불러옵니다{deck ? " (지금 자료를 바꿉니다)" : ""}</div>
+        <div className="drop-overlay"><Icon name="file" size={20} /> 여기에 놓으면 강의자료로 불러옵니다{deck ? " (지금 자료를 바꿉니다)" : ""}</div>
       )}
       <div className="ws-head">
         <div className="ws-title">
@@ -202,27 +203,27 @@ function Workspace(p: WsProps) {
         </div>
         {recording ? (
           <div className="live-controls">
-            {rec.paused ? <span className="paused-dot">⏸ 일시정지됨</span> : <span className="rec-dot" />}
+            {rec.paused ? <span className="paused-dot"><Icon name="pause" size={14} /> 일시정지됨</span> : <span className="rec-dot" />}
             <span className="timer">{fmtTime(rec.elapsedMs)}</span>
             <LevelMeter rms={rec.level} />
             <span className={`conn conn-${rec.conn}`}>{CONN_LABEL[rec.conn]}</span>
             {rec.paused
-              ? <button className="btn primary" onClick={() => recorder.resume()}>▶ 재개</button>
-              : <button className="btn" onClick={() => recorder.pause()}>⏸ 일시정지</button>}
-            <button className="btn star" onClick={p.onStar} title="지금 이 부분이 중요해요">⭐ 중요</button>
+              ? <button className="btn primary" onClick={() => recorder.resume()}><Icon name="play" size={14} /> 재개</button>
+              : <button className="btn" onClick={() => recorder.pause()}><Icon name="pause" size={14} /> 일시정지</button>}
+            <button className="btn star" onClick={p.onStar} title="지금 이 부분이 중요해요"><Icon name="star" size={14} /> 중요</button>
             <label className={`toggle${p.settings?.anthropic_key_set ? "" : " disabled"}`}
               title={p.settings?.anthropic_key_set ? "한국어가 아닌 문장을 Claude로 번역합니다" : "설정에서 Claude API 키를 등록하세요"}>
               <input type="checkbox" checked={rec.liveTranslate} disabled={!p.settings?.anthropic_key_set}
                 onChange={(e) => recorder.setLiveTranslate(e.target.checked)} />
               실시간 번역
             </label>
-            <button className="btn danger" onClick={p.onStop} disabled={p.stopping}>{p.stopping ? (rec.finishing ? "마지막 문장 정리 중…" : "저장 중…") : "■ 녹음 끝"}</button>
+            <button className="btn danger" onClick={p.onStop} disabled={p.stopping}>{p.stopping ? (rec.finishing ? "마지막 문장 정리 중…" : "저장 중…") : <><Icon name="stop" size={12} /> 녹음 끝</>}</button>
           </div>
         ) : (
           <div className="live-controls">
             <span className="muted">녹음이 멈춘 상태입니다.</span>
-            <button className="btn primary" onClick={() => p.onResume("mic")}>🎙️ 마이크로 이어서 녹음</button>
-            <button className="btn" onClick={() => p.onResume("tab")}>🔊 탭 소리로 이어서 녹음</button>
+            <button className="btn primary" onClick={() => p.onResume("mic")}><Icon name="mic" /> 마이크로 이어서 녹음</button>
+            <button className="btn" onClick={() => p.onResume("tab")}><Icon name="speaker" /> 탭 소리로 이어서 녹음</button>
             <button className="btn danger" onClick={p.onEndWithoutRecorder}>녹음 끝내기</button>
           </div>
         )}
@@ -230,7 +231,7 @@ function Workspace(p: WsProps) {
 
       <div className="ws-tools">
         <label className="btn tiny">
-          📄 {deck ? "다른 자료 불러오기" : "강의자료 불러오기 (PDF·PPT, 끌어다 놓기 가능)"}
+          <Icon name="file" /> {deck ? "다른 자료 불러오기" : "강의자료 불러오기 (PDF·PPT, 끌어다 놓기 가능)"}
           <input type="file" accept={DECK_ACCEPT} hidden onChange={(e) => p.onLoadDeck(e.target.files?.[0])} />
         </label>
         {deck && (
@@ -242,7 +243,7 @@ function Workspace(p: WsProps) {
                 onBlur={() => prefix !== (session.deck_prefix ?? "") && p.onPrefix(prefix)} />
             </label>
             <button className="btn tiny" onClick={() => p.setShowTranscript(!p.showTranscript)}>
-              {p.showTranscript ? "자막 패널 닫기 ▸" : "◂ 자막 패널 열기"}
+              <Icon name="panelRight" /> {p.showTranscript ? "자막 패널 닫기" : "자막 패널 열기"}
             </button>
           </>
         )}

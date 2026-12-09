@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmtTime } from "../api/client";
 import { STATUS_LABELS, type SessionSummary } from "../api/types";
 import { useLoad } from "../hooks";
+import { Icon } from "../components/Icon";
 
 /**
  * 수업 목록, laid out like a university course search: a folding 검색조건 box (one search field
@@ -107,7 +108,7 @@ export function SessionsPage() {
 
       <section className="search-box">
         <button className="search-box-head" onClick={() => setOpen(!open)}>
-          <span className="caret">{open ? "⌄" : "›"}</span> 검색조건
+          <span className="caret"><Icon name={open ? "chevronDown" : "chevronRight"} /></span> 검색조건
         </button>
         {open && (
           <form className="search-form" onSubmit={(e) => { e.preventDefault(); search(); }}>
@@ -143,7 +144,7 @@ export function SessionsPage() {
 
             <span />
             <div className="sf-field">
-              <button type="submit" className="btn">🔍 검색</button>
+              <button type="submit" className="btn"><Icon name="search" /> 검색</button>
               <button type="button" className="btn ghost" onClick={reset}>초기화</button>
             </div>
           </form>
@@ -195,7 +196,7 @@ function Row({ s }: { s: SessionSummary }) {
   const doc = (on: boolean, tab: string, off: string) => (
     <td className="c" onClick={(e) => e.stopPropagation()}>
       {on
-        ? <button className="doc-pill on" onClick={() => open(tab)}>✓ 열기</button>
+        ? <button className="doc-pill on" onClick={() => open(tab)}><Icon name="check" size={12} /> 열기</button>
         : <span className="doc-off">{off}</span>}
     </td>
   );

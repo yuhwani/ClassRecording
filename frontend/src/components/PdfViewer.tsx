@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { Icon } from "./Icon";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -112,7 +113,7 @@ export function PdfViewer({ url, page, onPage, label }: Props) {
         {err ? <div className="error-text">{err}</div> : <canvas ref={canvas} />}
       </div>
       <div className="pdf-bar">
-        <button className="btn tiny" disabled={page <= 1} onClick={() => onPage(page - 1, total)}>◀ 이전</button>
+        <button className="btn tiny" disabled={page <= 1} onClick={() => onPage(page - 1, total)}><Icon name="chevronLeft" size={14} /> 이전</button>
         <span className="pdf-page">
           <input type="number" min={1} max={total || 1} value={page}
             onChange={(e) => {
@@ -122,7 +123,7 @@ export function PdfViewer({ url, page, onPage, label }: Props) {
           / {total || "…"}
         </span>
         <span className="slide-chip">[ {label(page)} ]</span>
-        <button className="btn tiny" disabled={!total || page >= total} onClick={() => onPage(page + 1, total)}>다음 ▶</button>
+        <button className="btn tiny" disabled={!total || page >= total} onClick={() => onPage(page + 1, total)}>다음 <Icon name="chevronRight" size={14} /></button>
       </div>
     </div>
   );

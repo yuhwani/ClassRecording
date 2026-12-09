@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { api, fmtTime } from "../api/client";
 import type { SessionSummary } from "../api/types";
 import { useLoad } from "../hooks";
+import { Icon } from "../components/Icon";
 
 /**
  * 스크립트 다운로드: pick recordings (by folder, or one by one) and document kinds, then get
@@ -77,7 +78,7 @@ export function DownloadsPage() {
           <div className="sf-field">
             <a className={`btn primary${files ? "" : " disabled-link"}`} aria-disabled={!files}
               href={files ? api.zipUrl(chosen.map((s) => s.id), [...kinds]) : undefined} download>
-              ⬇ 선택한 {chosen.length}개 수업 · 파일 {files}개 한 번에 받기 (.zip)
+              <Icon name="download" /> 선택한 {chosen.length}개 수업 · 파일 {files}개 한 번에 받기 (.zip)
             </a>
             {picked.size > 0 && <button className="btn ghost" onClick={() => setPicked(new Set())}>선택 해제</button>}
           </div>
@@ -103,7 +104,7 @@ export function DownloadsPage() {
                 return [
                   <tr key={`g-${name}`} className="dl-group" onClick={() => setMany(list.map((s) => s.id), !allIn)}>
                     <td className="c"><input type="checkbox" checked={allIn} readOnly /></td>
-                    <td colSpan={3 + KINDS.length}><strong>📁 {name}</strong> <span className="muted small">{list.length}개</span></td>
+                    <td colSpan={3 + KINDS.length}><strong className="row-ico"><Icon name="folder" /> {name}</strong> <span className="muted small">{list.length}개</span></td>
                   </tr>,
                   ...list.map((s) => (
                     <tr key={s.id} className={picked.has(s.id) ? "picked" : ""} onClick={() => setPicked(toggle(picked, s.id))}>
@@ -114,7 +115,7 @@ export function DownloadsPage() {
                       {KINDS.map((k) => (
                         <td key={k.key} className="c" onClick={(e) => e.stopPropagation()}>
                           {has(s, k.key)
-                            ? <a className="doc-pill" href={api.downloadUrl(s.id, k.key)} download title={`${k.label} .txt 받기`}>⬇ .txt</a>
+                            ? <a className="doc-pill" href={api.downloadUrl(s.id, k.key)} download title={`${k.label} .txt 받기`}><Icon name="download" size={13} /> .txt</a>
                             : <span className="doc-off">-</span>}
                         </td>
                       ))}

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { fmtTime } from "../api/client";
 import type { Bookmark, Segment } from "../api/types";
 import { SegRow } from "./Transcript";
+import { Icon } from "./Icon";
 
 /**
  * The 원본 of a finished lecture, made for 1-2 hour transcripts: lines grouped by slide (or by
@@ -98,7 +99,7 @@ export function TranscriptDoc({ segments, bookmarks, onSeek, showHidden, editabl
         {shown.map((g) => (
           <button key={g.key} className="toc-item" onClick={() => jump(g.key)}>
             <span className="toc-ts">{fmtTime(g.start)}</span>
-            <span className="toc-label">{g.title}{starredGroup(g) ? " ⭐" : ""}</span>
+            <span className="toc-label">{g.title}{starredGroup(g) && <Icon name="star" size={12} className="star-ico" />}</span>
             <span className="toc-count">{g.segs.length}</span>
           </button>
         ))}
@@ -120,9 +121,9 @@ export function TranscriptDoc({ segments, bookmarks, onSeek, showHidden, editabl
         {shown.map((g) => (
           <section key={g.key} id={`g-${g.key}`} className={`tgroup${isOpen(g.key) ? " open" : ""}`}>
             <button className="tgroup-head" onClick={() => !q && toggle(g.key)}>
-              <span className="caret">{isOpen(g.key) ? "▾" : "▸"}</span>
+              <span className="caret"><Icon name={isOpen(g.key) ? "chevronDown" : "chevronRight"} size={14} /></span>
               <strong>{g.title}</strong>
-              <span className="muted small">{fmtTime(g.start)} ~ {fmtTime(g.end)} · {g.segs.length}문장{starredGroup(g) ? " · ⭐ 중요 표시" : ""}</span>
+              <span className="muted small">{fmtTime(g.start)} ~ {fmtTime(g.end)} · {g.segs.length}문장{starredGroup(g) ? " · 중요 표시" : ""}</span>
               {!isOpen(g.key) && <span className="tgroup-preview">{g.segs[0].text}</span>}
             </button>
             {isOpen(g.key) && g.segs.map((s) => (

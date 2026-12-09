@@ -44,7 +44,7 @@ export function SettingsPage() {
           등록만 해두면 번역·요약 등 버튼을 누를 때만 사용합니다. 키는 이 노트북의 데이터 폴더에만 저장되고 화면에 다시 표시되지 않습니다.
         </div>
         <div className="row">
-          <span className={settings.anthropic_key_set ? "ok" : "warn"}>{settings.anthropic_key_set ? "● 등록됨" : "● 미등록"}</span>
+          <span className={settings.anthropic_key_set ? "ok" : "warn"}>{settings.anthropic_key_set ? "등록됨" : "미등록"}</span>
           <input type="password" placeholder="sk-ant-..." value={key} onChange={(e) => setKey(e.target.value)} />
           <button className="btn" disabled={!key.trim()} onClick={async () => { await save({ anthropic_key: key }); setKey(""); }}>
             {settings.anthropic_key_set ? "변경" : "등록"}
