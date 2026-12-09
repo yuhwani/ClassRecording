@@ -1,6 +1,7 @@
 """Background job queue (one worker thread). Heavy work waits while a live recording is running,
 so a recording never competes with a refine pass for the CPU."""
 import logging
+import re
 import queue
 import threading
 import time
@@ -94,7 +95,9 @@ def queue_refine(session_id: int) -> dict:
             job["message"] = f"정밀 받아쓰기 중 {int(p * 100)}%"
 
         cuts = [m["at_ms"] for m in storage.slide_marks(session_id)]
-        segs = stt.refine(audio, s["language"], prompt=s["glossary"], progress=progress, cut_ms=cuts)
+        live = db.query("SELECT start_ms, end_ms, text FROM segments WHERE session_id=? AND source='live'", (session_id,))
+        segs = stt.refine(audio, s["language"], prompt=s["glossary"], progress=progress, cut_ms=cuts,
+                          expected=expected_letters(live) if live else None)
         with db.tx() as c:
             c.execute("DELETE FROM segments WHERE session_id=? AND source='refined'", (session_id,))
             for g in segs:
@@ -118,6 +121,22 @@ def queue_refine(session_id: int) -> dict:
             storage.drop_session(session_id)  # nothing was said: keep no empty record
 
     return submit("transcribe", session_id, work)
+
+
+def _letters(t: str) -> int:
+    return len(re.sub(r"[\s\W_]+", "", t))
+
+
+def expected_letters(live: list[dict]):
+    """How many letters the live captions heard between two times (each line counted pro rata)."""
+    def f(s_ms: int, e_ms: int) -> float:
+        n = 0.0
+        for l in live:
+            ov = min(e_ms, l["end_ms"]) - max(s_ms, l["start_ms"])
+            if ov > 0:
+                n += _letters(l["text"]) * ov / max(1, l["end_ms"] - l["start_ms"])
+        return n
+    return f
 
 
 def resume_pending():

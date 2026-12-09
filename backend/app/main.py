@@ -350,11 +350,33 @@ def set_deck_prefix(sid: int, body: DeckPrefixIn):
 
 
 @app.get("/api/sessions/{sid}/deck")
-def get_deck(sid: int):
+def get_deck(sid: int, f: str | None = None):
+    """The current deck, or `f`: any PDF this session has used (a lecture can switch decks)."""
     s = _session_or_404(sid)
+    mdir = (Path(s["dir"]) / "materials").resolve()
+    if f:
+        p = (mdir / f).resolve()
+        if p.parent == mdir and p.is_file() and p.suffix.lower() == ".pdf":
+            return FileResponse(p, media_type="application/pdf")
     if not s["deck"]:
         raise HTTPException(404, "불러온 강의자료가 없습니다")
-    return FileResponse(Path(s["dir"]) / "materials" / s["deck"], media_type="application/pdf")
+    return FileResponse(mdir / s["deck"], media_type="application/pdf")
+
+
+class DeckSwitchIn(BaseModel):
+    name: str
+
+
+@app.post("/api/sessions/{sid}/deck/switch")
+def switch_deck(sid: int, body: DeckSwitchIn):
+    """Go back to a deck this session already used (it is still in the session's materials folder)."""
+    s = _session_or_404(sid)
+    mdir = (Path(s["dir"]) / "materials").resolve()
+    p = (mdir / body.name).resolve()
+    if p.parent != mdir or not p.is_file() or p.suffix.lower() != ".pdf":
+        raise HTTPException(400, f"이 수업에서 쓴 자료가 아닙니다: {body.name}")
+    db.execute("UPDATE sessions SET deck=?, deck_prefix=? WHERE id=?", (p.name, _deck_prefix(p.name), sid))
+    return _summary(sid)
 
 
 @app.get("/api/sessions/{sid}/audio")

@@ -354,10 +354,12 @@ function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean 
           파일 이름의 숫자(예: Chapter7.pdf → 7)가 챕터 표시가 되며, 녹음 화면에서 바꿀 수 있습니다. 없어도 녹음은 됩니다.</small>
       </div>
       {err && <div className="error-text">{err}</div>}
-      <button className="btn primary big" disabled={busy || disabled} onClick={start}
-        title={disabled ? "지금 녹음을 끝낸 뒤에 시작할 수 있습니다" : undefined}>
-        {busy ? "준비 중…" : <><Icon name="record" size={18} /> 녹음 시작</>}
-      </button>
+      <div className="rec-start">
+        <button className={`rec-btn record big${busy ? " busy" : ""}`} disabled={busy || disabled} onClick={start}
+          aria-label="녹음 시작" title={disabled ? "지금 녹음을 끝낸 뒤에 시작할 수 있습니다" : busy ? "준비 중…" : "녹음 시작"}>
+          <Icon name="play" size={28} className="play-nudge" />
+        </button>
+      </div>
       <small className="muted">녹음과 노트는 이 폴더({folder.name})에 저장됩니다.</small>
     </section>
   );

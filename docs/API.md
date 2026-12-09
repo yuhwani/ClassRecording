@@ -78,7 +78,8 @@ interface Settings {
 | POST | `/api/sessions/{id}/deck` | multipart `file` (pdf, ppt, pptx, odp), `prefix?` | `SessionSummary`. prefix를 안 주면 파일 이름의 첫 숫자 |
 | POST | `/api/sessions/{id}/deck/link` | `{name, prefix?}` (과목 자료 폴더의 파일) | `SessionSummary` |
 | PATCH | `/api/sessions/{id}/deck` | `{prefix}` | `SessionSummary` (이후 넘기는 페이지부터 적용) |
-| GET | `/api/sessions/{id}/deck` | | PDF |
+| GET | `/api/sessions/{id}/deck?f=` | | PDF (`f`: 이 수업에서 쓴 다른 PDF 이름, 없으면 지금 자료) |
+| POST | `/api/sessions/{id}/deck/switch` | `{name}` | `SessionSummary` (이 수업에서 이미 쓴 자료로 되돌림, 챕터 표시는 파일 이름에서) |
 | POST | `/api/sessions/{id}/elaborate` | | `Job`. 구체화: ① 수업과 무관한 문장 숨김 ② 요약 노트 ③ 정리 노트 (Claude). 수업당 한 번, 받아쓰기가 끝난 뒤. 40분이 넘는 강의의 정리 노트는 약 30분 구간(슬라이드가 바뀌는 곳에서 자름)으로 나눠 만든 뒤 이어 붙임 |
 | PATCH | `/api/segments/{id}` | `{hidden: boolean}` | `Segment`. 문장 직접 숨기기 / 되살리기 |
 | GET | `/api/templates` | | `{summary: string, notes: string}` 노트 템플릿 (Markdown). `DATA_DIR/templates/<kind>.md`가 있으면 그걸 씀 |
@@ -112,6 +113,7 @@ interface Settings {
 | 연결 확인 | `{"type":"ready","received_ms":number}`. 클라이언트는 이 위치 이후의 오디오만 재전송 |
 | 임시 자막 | `{"type":"partial","text":string,"lang":Lang,"start_ms":number}`. 같은 문장은 계속 덮어씀 |
 | 확정 자막 | `{"type":"final","segment":Segment}` (slide 포함) |
+| 검토 자막 | `{"type":"revise","remove":[id,...],"segment":Segment}` (약 25초 뒤 정밀 방식으로 다시 받아쓴 문장. `remove`의 줄들을 이 한 줄로 바꿈) |
 | 번역 | `{"type":"translation","segment_id":number,"text_ko":string}` |
 | 상태 | `{"type":"status","received_ms":number,"stt_lag_ms":number}`. 저장 위치와 받아쓰기 지연 |
 | 오류 | `{"type":"error","code":string,"message":string}`. 예: `translate_unavailable` (API 키 없음, 인터넷 끊김) |

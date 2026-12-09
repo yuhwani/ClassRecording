@@ -172,8 +172,15 @@ def _material_blocks(d: Path) -> list[dict]:
 def _context(session: dict, transcript: str, d: Path) -> list[dict]:
     bms = db.query("SELECT at_ms, note FROM bookmarks WHERE session_id=? ORDER BY at_ms", (session["id"],))
     bm_text = ", ".join(f"[{storage.fmt_ts(b['at_ms'])}]{' ' + b['note'] if b['note'] else ''}" for b in bms) or "없음"
-    deck = (f"{session['deck']} (슬라이드 표시 앞 번호: {session['deck_prefix'] or '없음'})"
-            if session.get("deck") else "없음")
+    # A lecture can switch decks (e.g. chapter 7 then 8): name every PDF it used with its slide prefix.
+    mdir = d / "materials"
+    pdfs = sorted((f for f in mdir.glob("*.pdf")), key=lambda f: f.stat().st_mtime) if mdir.exists() else []
+    def prefix_of(name: str) -> str:
+        if name == session.get("deck"):
+            return session["deck_prefix"] or "없음"
+        m = re.search(r"(\d+)", Path(name).stem)
+        return m.group(1) if m else "없음"
+    deck = ", ".join(f"{f.name} (슬라이드 표시 앞 번호: {prefix_of(f.name)})" for f in pdfs) or "없음"
     header = (f"<강의 정보>\n과목: {session['course_name']}\n날짜: {session['date']}\n강의자료: {deck}\n"
               f"주 언어: {'한국어' if session['language'] == 'ko' else '영어'}\n용어집: {session['glossary'] or '없음'}\n"
               f"중요 표시 시점: {bm_text}\n</강의 정보>\n\n<녹취록>\n{transcript}\n</녹취록>")

@@ -7,14 +7,19 @@ connection resumes the same recording.
 import asyncio
 import json
 import logging
+import queue
+import re
 import threading
+import time
 from pathlib import Path
+
+import numpy as np
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import ai, db, jobs, storage
+from . import ai, config, db, jobs, storage
 from .config import SAMPLE_RATE
-from .stt import LiveEvent, LiveTranscriber
+from .stt import Engine, LangTracker, LiveEvent, LiveTranscriber, is_hallucination
 
 log = logging.getLogger("live")
 _sessions: dict[int, "LiveSession"] = {}
@@ -31,9 +36,15 @@ class LiveSession:
         self.live_translate = False
         self.closed = False
         self.marks = storage.slide_marks(self.id)
+        self.reviewer = Reviewer(self, session["language"], session["glossary"]) if config.STT_LIVE_REVIEW else None
+
+        def transcriber_done():  # every sentence is out: stop the reviewer, then let the final pass start
+            if self.reviewer:
+                self.reviewer.close()
+            jobs.live_sessions.discard(self.id)
+
         self.transcriber = LiveTranscriber(session["language"], self._on_event, prompt=session["glossary"],
-                                           start_sample=self.received_bytes // 2,
-                                           on_done=lambda: jobs.live_sessions.discard(self.id))
+                                           start_sample=self.received_bytes // 2, on_done=transcriber_done)
         jobs.live_sessions.add(self.id)
 
     @property
@@ -71,6 +82,8 @@ class LiveSession:
         self._send({"type": "final", "segment": seg})
         if self.live_translate and ev.lang != "ko":
             threading.Thread(target=self._translate, args=(seg_id,), daemon=True).start()
+        if self.reviewer:
+            self.reviewer.add(seg)
 
     def _translate(self, seg_id: int):
         try:
@@ -98,6 +111,106 @@ class LiveSession:
         self.closed = True
         self.pcm_file.close()
         self.transcriber.close()
+
+
+def _letters(t: str) -> str:
+    return re.sub(r"[\s\W_]+", "", t)
+
+
+class Reviewer:
+    """Second look at the live captions, a little behind them.
+
+    Finished sentences are collected into windows of up to STT_LIVE_REVIEW_WINDOW_MS (never across a
+    slide turn); each window's audio is transcribed again the way the final transcript is (one longer
+    chunk, beam 5, course glossary) and replaces those lines in the DB and on screen.
+    Runs on its own thread and yields to the live captions when they fall behind.
+    """
+
+    def __init__(self, live: "LiveSession", primary: str, glossary: str):
+        self.live = live
+        self.glossary = glossary
+        self.lang = LangTracker(primary)
+        self.window = config.STT_LIVE_REVIEW_WINDOW_MS
+        self.q: queue.Queue = queue.Queue()
+        self.closed = False
+        self.write_lock = threading.Lock()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def add(self, seg: dict):
+        self.q.put(seg)
+
+    def flush(self):
+        self.q.put("flush")
+
+    def close(self):
+        """Recording over: pending lines are left to the final pass, which redoes everything."""
+        with self.write_lock:
+            self.closed = True
+        self.q.put(None)
+
+    def _run(self):
+        pending: list[dict] = []
+        while True:
+            item = self.q.get()
+            if item is None:
+                return
+            if item == "flush":
+                self._review(pending, urgent=True)
+                pending = []
+                continue
+            if pending and (item["end_ms"] - pending[0]["start_ms"] > self.window or item["slide"] != pending[0]["slide"]):
+                self._review(pending)
+                pending = []
+            pending.append(item)
+
+    def _review(self, group: list[dict], urgent: bool = False):
+        if not group or self.closed:
+            return
+        try:
+            if not urgent:  # let the live captions keep up first
+                t = time.monotonic()
+                while self.live.transcriber.lag_ms > 2000 and time.monotonic() - t < 30 and not self.closed:
+                    time.sleep(0.3)
+            s_ms, e_ms = group[0]["start_ms"], group[-1]["end_ms"]
+            a = max(0, s_ms - 150) * SAMPLE_RATE // 1000
+            b = (e_ms + 150) * SAMPLE_RATE // 1000
+            with open(storage.pcm_path(self.live.dir), "rb") as f:
+                f.seek(a * 2)
+                pcm = f.read((b - a) * 2)
+            audio = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+            dur = len(audio) / SAMPLE_RATE
+            if dur < 0.5:
+                return
+            # Only the course glossary: carrying the previous text over spread its mistakes in the tests.
+            prompt = self.glossary or None
+            engine = Engine.get(config.STT_REFINE_MODEL)
+            text, lang = engine.transcribe_detect(audio, lambda p: self.lang.decide(p, dur), beam_size=5, prompt=prompt)
+            if not text or is_hallucination(text, dur):
+                return
+            before = " ".join(g["text"] for g in group)
+            if text == before:
+                return
+            # Whisper sometimes skips part of a long noisy window: never trade lines for a shorter guess.
+            if len(_letters(text)) < 0.7 * len(_letters(before)):
+                log.info("review of %d-%d ms kept the live text (%d -> %d letters)", s_ms, e_ms,
+                         len(_letters(before)), len(_letters(text)))
+                return
+            with self.write_lock:
+                if self.closed:  # the final pass owns the segments now
+                    return
+                ids = [g["id"] for g in group]
+                with db.tx() as c:
+                    c.execute(f"DELETE FROM segments WHERE id IN ({','.join('?' * len(ids))}) AND source='live'", ids)
+                    seg_id = c.execute("INSERT INTO segments(session_id,start_ms,end_ms,lang,text,source) VALUES(?,?,?,?,?,'live')",
+                                       (self.live.id, s_ms, e_ms, lang, text)).lastrowid
+            seg = {"id": seg_id, "start_ms": s_ms, "end_ms": e_ms, "lang": lang, "text": text, "text_ko": None,
+                   "source": "live", "slide": group[0]["slide"], "reviewed": True}
+            self.live._send({"type": "revise", "remove": ids, "segment": seg})
+            if self.live.live_translate and lang != "ko":
+                threading.Thread(target=self.live._translate, args=(seg_id,), daemon=True).start()
+        except Exception:  # the live captions stay as they were
+            log.exception("live review failed")
 
 
 async def handle(ws: WebSocket, session_id: int):
@@ -128,7 +241,7 @@ async def handle(ws: WebSocket, session_id: int):
                 elif data.get("type") == "slide":
                     live.set_slide(data.get("page", 0), data.get("label", ""))
                 elif data.get("type") == "pause":
-                    live.transcriber.flush()
+                    live.transcriber.flush(live.reviewer.flush if live.reviewer else None)
                 elif data.get("type") == "finish":
                     # Stop pressed: transcribe the audio still queued, then tell the client the last
                     # sentence is out so it can end the session without losing it on screen.

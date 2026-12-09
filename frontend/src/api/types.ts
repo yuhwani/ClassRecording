@@ -113,6 +113,7 @@ export type LiveEvent =
   | { type: "ready"; received_ms: number }
   | { type: "partial"; text: string; lang: Lang; start_ms: number }
   | { type: "final"; segment: Segment }
+  | { type: "revise"; remove: number[]; segment: Segment } // review pass: these lines become one corrected line
   | { type: "translation"; segment_id: number; text_ko: string }
   | { type: "status"; received_ms: number; stt_lag_ms: number }
   | { type: "error"; code: string; message: string }

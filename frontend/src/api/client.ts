@@ -3,6 +3,11 @@ import type {
 } from "./types";
 
 /** Slide label shown in the transcript: "7-12" with a chapter prefix, "12" without. */
+/** "Chapter 8 - Graphs.pdf" -> "8": the chapter number used in slide labels (same rule as the server). */
+export function deckPrefix(filename: string): string {
+  return /(\d+)/.exec(filename.replace(/\.[^.]+$/, ""))?.[1] ?? "";
+}
+
 export function slideLabel(prefix: string | null | undefined, page: number): string {
   return prefix ? `${prefix}-${page}` : String(page);
 }
@@ -49,6 +54,7 @@ export const api = {
     if (prefix !== undefined) fd.append("prefix", prefix);
     return req<SessionSummary>("POST", `/api/sessions/${id}/deck`, fd);
   },
+  switchDeck: (id: number, name: string) => req<SessionSummary>("POST", `/api/sessions/${id}/deck/switch`, { name }),
   linkDeck: (id: number, name: string) => req<SessionSummary>("POST", `/api/sessions/${id}/deck/link`, { name }),
   setDeckPrefix: (id: number, prefix: string) => req<SessionSummary>("PATCH", `/api/sessions/${id}/deck`, { prefix }),
   deckUrl: (id: number, deck: string) => `/api/sessions/${id}/deck?f=${encodeURIComponent(deck)}`,

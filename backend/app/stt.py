@@ -348,9 +348,13 @@ class LiveTranscriber:
 # --------------------------------------------------------------------------- offline refine
 
 
+def _letters(t: str) -> int:
+    return len(re.sub(r"[\s\W_]+", "", t or ""))
+
+
 def refine(audio: np.ndarray, primary: str, prompt: str = "",
            progress: Callable[[float], None] | None = None, cut_ms: list[int] | None = None,
-           detect_speakers: bool = True) -> list[dict]:
+           detect_speakers: bool = True, expected: Callable[[int, int], float] | None = None) -> list[dict]:
     """High-accuracy pass over a whole recording. Returns segments with ms timestamps.
 
     Segments are at most ~25 s and never cross a slide turn (`cut_ms`) or a change of voice,
@@ -384,6 +388,17 @@ def refine(audio: np.ndarray, primary: str, prompt: str = "",
             text = engine.transcribe(chunk, lang, beam_size=5, prompt=prompt)
         else:
             text, lang = engine.transcribe_detect(chunk, lambda p: tracker.decide(p, dur), beam_size=5, prompt=prompt)
+        # Whisper now and then skips most of a long, noisy chunk. If the live captions heard far more
+        # here, transcribe the two halves separately and keep that if it recovers more.
+        want = expected(int(s * 1000 / SR), int(e * 1000 / SR)) if expected and dur >= 8 else 0
+        if want >= 30 and _letters(text) < 0.7 * want:
+            mid = quietest(audio, (s + e) // 2, radius_s=1.5)
+            parts = [engine.transcribe(audio[a:b], lang, beam_size=5, prompt=prompt) for a, b in ((s, mid), (mid, e))]
+            retry = " ".join(t for t in parts if t)
+            log.info("refine %d-%d ms: %d letters, live heard ~%d, halves gave %d", s * 1000 // SR, e * 1000 // SR,
+                     _letters(text), want, _letters(retry))
+            if _letters(retry) > _letters(text):
+                text = retry
         if text and not is_hallucination(text, dur):
             out.append({"start_ms": int(s * 1000 / SR), "end_ms": int(e * 1000 / SR), "lang": lang, "text": text,
                         "speaker": "other" if other else "lecturer"})

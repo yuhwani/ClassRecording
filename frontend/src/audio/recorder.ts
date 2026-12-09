@@ -77,6 +77,15 @@ class Recorder {
       case "final":
         this.set({ segments: [...this.state.segments, e.segment], partial: null });
         break;
+      case "revise": {
+        const gone = new Set(e.remove);
+        const at = this.state.segments.findIndex((s) => gone.has(s.id));
+        const rest = this.state.segments.filter((s) => !gone.has(s.id));
+        if (at < 0) break; // lines from before a reload: the next poll of the session brings the new text
+        rest.splice(at, 0, e.segment);
+        this.set({ segments: rest });
+        break;
+      }
       case "translation":
         this.set({ segments: this.state.segments.map((s) => (s.id === e.segment_id ? { ...s, text_ko: e.text_ko } : s)) });
         break;
