@@ -97,6 +97,16 @@ def _extra(model: str) -> dict:
     return {"betas": []}
 
 
+def _status_message(e: "anthropic.APIStatusError") -> str:
+    """User-facing Korean message for an API error."""
+    text = str(e.message)
+    if "credit balance" in text:
+        return "Claude API 크레딧이 부족합니다. Claude Console의 Billing에서 충전한 뒤 다시 누르세요."
+    if e.status_code in (500, 529) or "overloaded" in text:
+        return "Claude 서버가 혼잡합니다. 잠시 후 다시 누르세요."
+    return f"Claude API 오류 ({e.status_code}): {text}"
+
+
 def _text_of(msg) -> str:
     if msg.stop_reason == "refusal":
         raise AIError("Claude가 이 요청을 처리하지 않았습니다 (refusal).")
@@ -120,7 +130,7 @@ def _call(model: str, content: list, max_tokens: int = 64000, effort: str = "med
     except anthropic.APIConnectionError:
         raise AIError("인터넷 연결을 확인하세요.")
     except anthropic.APIStatusError as e:
-        raise AIError(f"Claude API 오류 ({e.status_code}): {e.message}")
+        raise AIError(_status_message(e))
     return _text_of(msg), msg
 
 
@@ -247,7 +257,7 @@ def classify_lines(session_id: int) -> dict:
     except anthropic.APIConnectionError:
         raise AIError("인터넷 연결을 확인하세요.")
     except anthropic.APIStatusError as e:
-        raise AIError(f"Claude API 오류 ({e.status_code}): {e.message}")
+        raise AIError(_status_message(e))
     import json
 
     result = json.loads(_text_of(msg))
@@ -281,7 +291,7 @@ def translate_segment(segment_id: int) -> str:
     except anthropic.APIConnectionError:
         raise AIError("인터넷 연결을 확인하세요.")
     except anthropic.APIStatusError as e:
-        raise AIError(f"Claude API 오류 ({e.status_code}): {e.message}")
+        raise AIError(_status_message(e))
     text = _text_of(msg)
     db.execute("UPDATE segments SET text_ko=? WHERE id=?", (text, segment_id))
     return text

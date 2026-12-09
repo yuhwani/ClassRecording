@@ -37,7 +37,14 @@ def save(patch: dict) -> dict:
 
 def get_api_key() -> str | None:
     if _SECRETS.exists():
-        key = json.loads(_SECRETS.read_text(encoding="utf-8")).get("anthropic_api_key")
+        raw = _SECRETS.read_text(encoding="utf-8-sig").strip()
+        try:
+            key = json.loads(raw).get("anthropic_api_key") if raw else None
+        except (ValueError, AttributeError):
+            # The key pasted into the file by hand (no JSON): accept it and store it properly.
+            key = raw.splitlines()[0].strip().strip('"') if raw.startswith("sk-") else None
+            if key:
+                set_api_key(key)
         if key:
             return key
     return os.environ.get("ANTHROPIC_API_KEY") or None
