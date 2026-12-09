@@ -79,6 +79,7 @@ const dayLabel = (date: string) =>
 
 export function SessionsPage() {
   const { data: sessions, error } = useLoad(() => api.sessions(), [], (d) => d.some(busy), 4000);
+  const { data: folders } = useLoad(() => api.courses(), []); // folders with no recordings yet too
   const [params, setParams] = useSearchParams();
   const applied = useMemo(() => readCond(params), [params]);
   const [draft, setDraft] = useState<Cond>(applied);
@@ -90,9 +91,10 @@ export function SessionsPage() {
 
   const courses = useMemo(() => {
     const m = new Map<number, string>();
+    (folders ?? []).forEach((c) => m.set(c.id, c.name));
     (sessions ?? []).forEach((s) => m.set(s.course_id, s.course_name));
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], "ko"));
-  }, [sessions]);
+  }, [folders, sessions]);
 
   const results = useMemo(() => sortSessions((sessions ?? []).filter((s) => matches(s, applied)), applied.sort),
     [sessions, applied]);
@@ -157,7 +159,12 @@ export function SessionsPage() {
         </select>
       </div>
 
-      {sessions && sessions.length === 0 ? (
+      {sessions && applied.by === "course" && applied.course && results.length === 0 ? (
+        <div className="card empty">
+          '{courses.find(([id]) => String(id) === applied.course)?.[1] ?? "이"}' 폴더에는 아직 녹음이 없습니다.{" "}
+          <Link to={`/?folder=${applied.course}`}>이 폴더에서 녹음하기</Link>
+        </div>
+      ) : sessions && sessions.length === 0 ? (
         <div className="card empty">아직 수업이 없습니다. <Link to="/">실시간 녹음</Link>을 시작하세요.</div>
       ) : sessions && results.length === 0 ? (
         <div className="card empty">조건에 맞는 수업이 없습니다. <button className="btn tiny" onClick={reset}>조건 초기화</button></div>
