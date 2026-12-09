@@ -1,0 +1,100 @@
+﻿# ClassRecording launcher (desktop shortcut target).
+#  - Docker not running  -> start Docker Desktop, wait, build, start, open the page
+#  - Docker running      -> build only if the source changed since the last build, start, open the page
+#  - Already up to date  -> just open the page
+# The last-built source fingerprint is kept in %LOCALAPPDATA%\ClassRecording\build.stamp (not in the repo).
+
+param([switch]$NoOpen)   # -NoOpen: do everything but open the browser (for testing)
+
+$ErrorActionPreference = "Continue"   # native tools report through exit codes, checked below
+$Root = Split-Path -Parent $PSScriptRoot
+$Url = "http://localhost:8282"
+$StampDir = Join-Path $env:LOCALAPPDATA "ClassRecording"
+$Stamp = Join-Path $StampDir "build.stamp"
+$Host.UI.RawUI.WindowTitle = "ClassRecording"
+
+function Say($msg) { Write-Host ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $msg) }
+function Fail($msg) {
+    Write-Host ""
+    Write-Host $msg -ForegroundColor Red
+    Read-Host "Enter를 누르면 창이 닫힙니다"
+    exit 1
+}
+
+function Test-Docker {
+    docker info --format "{{.ServerVersion}}" *> $null
+    return $LASTEXITCODE -eq 0
+}
+
+function Get-SourceFingerprint {
+    # Everything that goes into the image: path + size + last write time of each file.
+    $items = @("backend", "frontend", "Dockerfile", "docker-compose.yml", ".env", ".dockerignore") |
+        ForEach-Object { Join-Path $Root $_ } | Where-Object { Test-Path $_ }
+    $files = foreach ($i in $items) {
+        if ((Get-Item $i).PSIsContainer) {
+            Get-ChildItem $i -Recurse -File -Force |
+                Where-Object { $_.FullName -notmatch '\\(node_modules|dist|__pycache__|\.vite)\\' }
+        } else { Get-Item $i -Force }
+    }
+    $text = ($files | Sort-Object FullName | ForEach-Object {
+        "{0}|{1}|{2}" -f $_.FullName.Substring($Root.Length), $_.Length, $_.LastWriteTimeUtc.Ticks
+    }) -join "`n"
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace("-", "")
+}
+
+function Test-AppRunning {
+    $id = docker compose ps --status running -q app 2>$null
+    return [bool]$id
+}
+
+function Wait-Page {
+    for ($i = 0; $i -lt 90; $i++) {
+        try {
+            $r = Invoke-WebRequest "$Url/api/settings" -UseBasicParsing -TimeoutSec 3
+            if ($r.StatusCode -eq 200) { return $true }
+        } catch { }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
+
+Set-Location $Root
+
+# 1) Docker
+if (-not (Test-Docker)) {
+    $exe = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
+    if (-not (Test-Path $exe)) { Fail "Docker Desktop을 찾을 수 없습니다: $exe" }
+    Say "Docker를 켜는 중… (처음엔 1~2분 걸릴 수 있습니다)"
+    Start-Process $exe
+    $t = Get-Date
+    while (-not (Test-Docker)) {
+        if (((Get-Date) - $t).TotalSeconds -gt 240) { Fail "Docker가 4분 안에 켜지지 않았습니다. Docker Desktop 창을 확인하세요." }
+        Start-Sleep -Seconds 3
+    }
+    Say "Docker 준비됨"
+}
+
+# 2) Build only when the source changed since the last successful build
+$fp = Get-SourceFingerprint
+$last = if (Test-Path $Stamp) { (Get-Content $Stamp -Raw).Trim() } else { "" }
+if ($fp -ne $last) {
+    Say "변경된 코드가 있어 빌드합니다… (몇 분 걸릴 수 있습니다)"
+    docker compose up -d --build
+    if ($LASTEXITCODE -ne 0) { Fail "빌드에 실패했습니다. 위 메시지를 확인하세요." }
+    New-Item -ItemType Directory -Force $StampDir | Out-Null
+    Set-Content -Path $Stamp -Value $fp -Encoding ascii
+} elseif (-not (Test-AppRunning)) {
+    Say "앱을 시작합니다…"
+    docker compose up -d
+    if ($LASTEXITCODE -ne 0) { Fail "앱을 시작하지 못했습니다. 위 메시지를 확인하세요." }
+} else {
+    Say "이미 실행 중입니다"
+}
+
+# 3) Page
+Say "페이지가 준비되기를 기다리는 중…"
+if (-not (Wait-Page)) { Fail "앱이 3분 안에 응답하지 않았습니다. 'docker compose logs app'으로 확인하세요." }
+if (-not $NoOpen) { Start-Process $Url }
+Say "열었습니다: $Url"
+Start-Sleep -Seconds 2

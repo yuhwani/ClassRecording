@@ -12,6 +12,16 @@ docker compose up -d --build
 
 브라우저(Chrome 또는 Edge)로 http://localhost:8282 을 연다.
 
+### 바탕화면 바로가기
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1   # 처음 한 번
+```
+
+바탕화면의 **ClassRecording** 아이콘을 누르면 `scripts/start-classrecording.ps1`이 실행된다.
+Docker가 꺼져 있으면 켜고, 마지막 빌드 이후 코드가 바뀌었으면 다시 빌드하고, 앱이 응답하면 http://localhost:8282 을 연다.
+이미 최신 상태로 실행 중이면 페이지만 연다. 마지막 빌드 기록은 `%LOCALAPPDATA%\ClassRecording\build.stamp`에 둔다.
+
 - 처음 녹음할 때 STT 모델을 내려받느라 1~3분 걸린다. 모델은 `models` 볼륨에 저장되어 다음부터는 바로 시작한다.
 - Claude 기능을 쓰려면 **설정**에서 API 키를 등록한다. 키는 `DATA_DIR/.secrets.json`에만 저장된다.
 - 강의자료 폴더를 연결하려면 `.env`에 `MATERIALS_DIR`을 지정하고 `docker compose up -d`를 다시 실행한다.
