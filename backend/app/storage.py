@@ -50,21 +50,32 @@ def with_slides(session_id: int, segs: list[dict]) -> list[dict]:
     return segs
 
 
-def transcript_text(segs: list[dict]) -> str:
-    """Plain-text transcript, with a `[7-12]` line whenever the slide changes."""
+def transcript_text(segs: list[dict], include_hidden: bool = False) -> str:
+    """Plain-text transcript, with a `[ 7-12 ]` line whenever the slide changes.
+    Hidden lines (other voices, off-topic) are left out unless include_hidden; lines by another
+    voice that were kept are marked `[다른 사람]`."""
     out, cur = [], object()
     for x in segs:
+        hidden = x.get("excluded")
+        if hidden and not include_hidden:
+            continue
         if x.get("slide") != cur:
             cur = x.get("slide")
             if cur:
                 out.append(f"\n[ {cur} ]")
-        out.append(f"[{fmt_ts(x['start_ms'])}] [{x['lang'].upper()}] {x['text']}")
+        who = "[다른 사람] " if x.get("speaker") == "other" else ""
+        mark = f"(숨김: {HIDDEN_LABELS.get(hidden, hidden)}) " if hidden else ""
+        out.append(f"[{fmt_ts(x['start_ms'])}] [{x['lang'].upper()}] {mark}{who}{x['text']}")
     return "\n".join(out).strip() + "\n"
 
 
+HIDDEN_LABELS = {"other_speaker": "다른 목소리", "off_topic": "수업과 무관", "manual": "직접 숨김"}
+
+
 def append_live_line(d: Path, seg: dict):
+    slide = f"[{seg['slide']}] " if seg.get("slide") else ""
     with open(d / "live.txt", "a", encoding="utf-8") as f:
-        f.write(f"[{fmt_ts(seg['start_ms'])}] [{seg['lang'].upper()}] {seg['text']}\n")
+        f.write(f"[{fmt_ts(seg['start_ms'])}] {slide}[{seg['lang'].upper()}] {seg['text']}\n")
         f.flush()
 
 

@@ -29,6 +29,9 @@ interface Segment {
   id: number; start_ms: number; end_ms: number; lang: Lang; text: string; text_ko: string | null;
   source: "live" | "refined";
   slide: string | null;    // 그 문장을 말할 때 학생이 보고 있던 슬라이드 ("7-12")
+  speaker: "lecturer" | "other";                      // 녹음 후 목소리 구분 결과 (실시간본은 항상 lecturer)
+  excluded: "other_speaker" | "off_topic" | "manual" | null;   // 숨김: 원본 화면·다운로드·노트에서 빠짐
+  excluded_note: string | null;                       // 숨긴 이유 (off_topic은 Claude가 쓴 이유)
 }
 interface SlideMark { at_ms: number; page: number; label: string }   // 페이지를 넘긴 시점 (오디오 시간)
 interface Bookmark { id: number; at_ms: number; note: string }
@@ -55,7 +58,8 @@ interface Settings {
 
 슬라이드 배정 규칙: 문장은 시작 시각 + min(1.5초, 길이/2) 시점에 열려 있던 슬라이드에 속한다.
 원본에는 학생이 넘긴 그대로 표시하고, 구체화할 때 Claude가 내용이 맞지 않는 부분은 맞는 슬라이드를 찾아 정리한다.
-정밀 받아쓰기는 문장을 15초 이하로, 페이지를 넘긴 시점에서 끊어서 문장 하나가 슬라이드 하나에만 속하게 한다.
+정밀 받아쓰기는 문장을 25초 이하로, 페이지를 넘긴 시점과 목소리가 바뀌는 시점에서 끊어서
+문장 하나가 슬라이드 하나, 화자 하나에만 속하게 한다.
 
 ## REST
 
@@ -74,7 +78,9 @@ interface Settings {
 | POST | `/api/sessions/{id}/deck/link` | `{name, prefix?}` (과목 자료 폴더의 파일) | `SessionSummary` |
 | PATCH | `/api/sessions/{id}/deck` | `{prefix}` | `SessionSummary` (이후 넘기는 페이지부터 적용) |
 | GET | `/api/sessions/{id}/deck` | | PDF |
-| POST | `/api/sessions/{id}/elaborate` | | `Job`. 구체화: 요약 노트 + 정리 노트 (Claude). 수업당 한 번, 받아쓰기가 끝난 뒤 |
+| POST | `/api/sessions/{id}/elaborate` | | `Job`. 구체화: ① 수업과 무관한 문장 숨김 ② 요약 노트 ③ 정리 노트 (Claude). 수업당 한 번, 받아쓰기가 끝난 뒤 |
+| PATCH | `/api/segments/{id}` | `{hidden: boolean}` | `Segment`. 문장 직접 숨기기 / 되살리기 |
+| GET | `/api/templates` | | `{summary: string, notes: string}` 노트 템플릿 (Markdown). `DATA_DIR/templates/<kind>.md`가 있으면 그걸 씀 |
 | POST | `/api/sessions/{id}/delete-original` | | `SessionSummary`. 받아쓰기·슬라이드 기록·녹음 파일 삭제 (노트는 남김). 한 번만 |
 | GET | `/api/sessions/{id}/download/{original\|summary\|notes}` | | `.txt` 첨부 파일 |
 | POST | `/api/segments/{id}/translate` | | `Segment` (text_ko 채워짐) |

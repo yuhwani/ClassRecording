@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, fmtTime } from "../api/client";
-import type { Bookmark, Lang, Segment } from "../api/types";
+import { HIDDEN_LABELS, type Bookmark, type Lang, type Segment } from "../api/types";
 
 interface Props {
   segments: Segment[];
@@ -10,13 +10,17 @@ interface Props {
   onSegmentUpdate?: (s: Segment) => void;
   onSeek?: (ms: number) => void;
   currentSlide?: string | null; // slide for the in-progress (partial) line
+  showHidden?: boolean;         // show lines hidden as other voices / off-topic (greyed, restorable)
+  editable?: boolean;           // allow hiding / restoring lines
 }
 
-export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSegmentUpdate, onSeek, currentSlide }: Props) {
+export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSegmentUpdate, onSeek, currentSlide,
+  showHidden = false, editable = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const [busy, setBusy] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const visible = showHidden ? segments : segments.filter((s) => !s.excluded);
 
   useEffect(() => {
     if (autoScroll && follow && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -27,11 +31,11 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
     if (el) setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
   };
 
-  const translate = async (s: Segment) => {
+  const run = async (s: Segment, fn: () => Promise<Segment>) => {
     setBusy(s.id);
     setErr(null);
     try {
-      onSegmentUpdate?.(await api.translateSegment(s.id));
+      onSegmentUpdate?.({ ...s, ...(await fn()) });
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -43,28 +47,43 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
 
   return (
     <div className="transcript" ref={box} onScroll={onScroll}>
-      {segments.length === 0 && !partial && <div className="empty">아직 받아쓴 내용이 없습니다.</div>}
-      {segments.map((s, i) => (
+      {visible.length === 0 && !partial && <div className="empty">아직 받아쓴 내용이 없습니다.</div>}
+      {visible.map((s, i) => (
         <Fragment key={s.id}>
-        {s.slide && s.slide !== segments[i - 1]?.slide && <div className="slide-head">[ {s.slide} ]</div>}
-        <div className={`seg${starred(s) ? " starred" : ""}`}>
+        {s.slide && s.slide !== visible[i - 1]?.slide && <div className="slide-head">[ {s.slide} ]</div>}
+        <div className={`seg${starred(s) ? " starred" : ""}${s.excluded ? " hidden-seg" : ""}`}>
           <button className="ts" onClick={() => onSeek?.(s.start_ms)} disabled={!onSeek} title={onSeek ? "이 시점부터 재생" : undefined}>
             {fmtTime(s.start_ms)}
           </button>
           <span className={`lang lang-${s.lang}`}>{s.lang.toUpperCase()}</span>
           <div className="seg-body">
+            {(s.excluded || s.speaker === "other") && (
+              <div className="seg-tags">
+                {s.speaker === "other" && <span className="tag">다른 목소리</span>}
+                {s.excluded && <span className="tag warn">숨김 · {HIDDEN_LABELS[s.excluded]}</span>}
+                {s.excluded_note && <span className="muted small">{s.excluded_note}</span>}
+              </div>
+            )}
             <div className="seg-text">{s.text}</div>
             {s.text_ko && <div className="seg-ko">{s.text_ko}</div>}
           </div>
-          {s.lang !== "ko" && !s.text_ko && (
-            <button className="btn tiny ghost" onClick={() => translate(s)} disabled={busy === s.id}>
-              {busy === s.id ? "번역 중…" : "번역"}
-            </button>
-          )}
+          <div className="seg-actions">
+            {s.lang !== "ko" && !s.text_ko && !s.excluded && (
+              <button className="btn tiny ghost" onClick={() => run(s, () => api.translateSegment(s.id))} disabled={busy === s.id}>
+                {busy === s.id ? "번역 중…" : "번역"}
+              </button>
+            )}
+            {editable && s.source === "refined" && (
+              s.excluded
+                ? <button className="btn tiny" onClick={() => run(s, () => api.hideSegment(s.id, false))} disabled={busy === s.id}>되살리기</button>
+                : <button className="btn tiny ghost hide-btn" onClick={() => run(s, () => api.hideSegment(s.id, true))} disabled={busy === s.id}
+                    title="원본과 노트에서 이 문장을 뺍니다">숨기기</button>
+            )}
+          </div>
         </div>
         </Fragment>
       ))}
-      {partial && currentSlide && currentSlide !== segments[segments.length - 1]?.slide && (
+      {partial && currentSlide && currentSlide !== visible[visible.length - 1]?.slide && (
         <div className="slide-head">[ {currentSlide} ]</div>
       )}
       {partial && (

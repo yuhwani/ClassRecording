@@ -38,7 +38,17 @@ export interface Segment {
   text_ko: string | null;
   source: "live" | "refined";
   slide?: string | null;        // slide the student had open, e.g. "7-12"
+  speaker?: "lecturer" | "other";        // from the voice check after class
+  excluded?: HiddenReason | null;        // hidden from the transcript and notes
+  excluded_note?: string | null;
 }
+
+export type HiddenReason = "other_speaker" | "off_topic" | "manual";
+export const HIDDEN_LABELS: Record<HiddenReason, string> = {
+  other_speaker: "다른 목소리",
+  off_topic: "수업과 무관",
+  manual: "직접 숨김",
+};
 
 export interface SlideMark {
   at_ms: number;

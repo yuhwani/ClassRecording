@@ -55,6 +55,8 @@ export const api = {
   deleteOriginal: (id: number) => req<SessionSummary>("POST", `/api/sessions/${id}/delete-original`),
   downloadUrl: (id: number, kind: "original" | AiKind) => `/api/sessions/${id}/download/${kind}`,
   translateSegment: (segId: number) => req<Segment>("POST", `/api/segments/${segId}/translate`),
+  hideSegment: (segId: number, hidden: boolean) => req<Segment>("PATCH", `/api/segments/${segId}`, { hidden }),
+  templates: () => req<Record<AiKind, string>>("GET", "/api/templates"),
   job: (id: string) => req<Job>("GET", `/api/jobs/${id}`),
 
   settings: () => req<Settings>("GET", "/api/settings"),

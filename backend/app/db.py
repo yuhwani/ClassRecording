@@ -68,7 +68,11 @@ _conn.executescript(SCHEMA)
 # Columns added after the first release (SQLite has no ADD COLUMN IF NOT EXISTS).
 for _sql in ("ALTER TABLE sessions ADD COLUMN deck TEXT",            # PDF file name in materials/
              "ALTER TABLE sessions ADD COLUMN deck_prefix TEXT",     # e.g. "7" -> labels "7-12"
-             "ALTER TABLE sessions ADD COLUMN original_deleted INTEGER NOT NULL DEFAULT 0"):
+             "ALTER TABLE sessions ADD COLUMN original_deleted INTEGER NOT NULL DEFAULT 0",
+             # refined segments: who spoke, and whether the line is hidden from the transcript/notes
+             "ALTER TABLE segments ADD COLUMN speaker TEXT NOT NULL DEFAULT 'lecturer'",   # lecturer | other
+             "ALTER TABLE segments ADD COLUMN excluded TEXT",        # NULL | other_speaker | off_topic | manual
+             "ALTER TABLE segments ADD COLUMN excluded_note TEXT"):  # why (from Claude for off_topic)
     try:
         _conn.execute(_sql)
     except sqlite3.OperationalError:

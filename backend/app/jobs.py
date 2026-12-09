@@ -92,9 +92,12 @@ def queue_refine(session_id: int) -> dict:
         with db.tx() as c:
             c.execute("DELETE FROM segments WHERE session_id=? AND source='refined'", (session_id,))
             for g in segs:
-                c.execute("INSERT INTO segments(session_id,start_ms,end_ms,lang,text,source) VALUES(?,?,?,?,?, 'refined')",
-                          (session_id, g["start_ms"], g["end_ms"], g["lang"], g["text"]))
-        (d / "transcript_raw.txt").write_text(storage.transcript_text(storage.with_slides(session_id, segs)), encoding="utf-8")
+                c.execute("INSERT INTO segments(session_id,start_ms,end_ms,lang,text,source,speaker,excluded) "
+                          "VALUES(?,?,?,?,?,'refined',?,?)",
+                          (session_id, g["start_ms"], g["end_ms"], g["lang"], g["text"], g["speaker"],
+                           "other_speaker" if g["speaker"] == "other" else None))
+        (d / "transcript_raw.txt").write_text(storage.transcript_text(storage.with_slides(session_id, segs), True),
+                                             encoding="utf-8")
 
         job["message"] = "오디오 정리 중"
         retention = settings_store.load()["audio_retention"]

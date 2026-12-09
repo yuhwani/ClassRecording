@@ -59,12 +59,27 @@ export function PdfViewer({ url, page, onPage, label }: Props) {
       const dpr = canvas.current.ownerDocument.defaultView?.devicePixelRatio ?? 1;
       const vp = p.getViewport({ scale: scale * dpr });
       const c = canvas.current;
-      c.width = vp.width;
-      c.height = vp.height;
-      c.style.width = `${vp.width / dpr}px`;
-      c.style.height = `${vp.height / dpr}px`;
-      task = p.render({ canvas: c, viewport: vp });
-      task.promise.catch(() => undefined); // cancelled by a newer render
+      // pdf.js registers the PDF's embedded fonts in THIS window's document. A canvas inside the
+      // pop-out window can't see them (Korean text turns into boxes), so render off-screen here
+      // and copy the pixels over.
+      const off = c.ownerDocument === document ? c : document.createElement("canvas");
+      off.width = vp.width;
+      off.height = vp.height;
+      task = p.render({ canvas: off, viewport: vp });
+      task.promise.then(() => {
+        if (cancelled) return;
+        if (off !== c) {
+          c.width = vp.width;
+          c.height = vp.height;
+          c.getContext("2d")?.drawImage(off, 0, 0);
+        }
+        c.style.width = `${vp.width / dpr}px`;
+        c.style.height = `${vp.height / dpr}px`;
+      }).catch(() => undefined); // cancelled by a newer render
+      if (off === c) {
+        c.style.width = `${vp.width / dpr}px`;
+        c.style.height = `${vp.height / dpr}px`;
+      }
     });
     return () => {
       cancelled = true;

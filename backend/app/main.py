@@ -324,9 +324,14 @@ def elaborate(sid: int):
     kinds = [k for k in ("summary", "notes") if k not in done]
 
     def work(job):
+        steps = len(kinds) + (1 if not done else 0)
+        if not done:  # first run: hide off-topic lines before writing the notes
+            job["message"] = f"수업과 무관한 내용 고르는 중 (1/{steps})"
+            ai.classify_lines(sid)
         for i, k in enumerate(kinds):
-            job["message"] = f"{ai.LABELS[k]} 만드는 중 ({i + 1}/{len(kinds)})"
-            job["progress"] = i / len(kinds)
+            n = steps - len(kinds) + i + 1
+            job["message"] = f"{ai.LABELS[k]} 만드는 중 ({n}/{steps})"
+            job["progress"] = (n - 1) / steps
             ai.run_task(sid, k)
 
     return jobs.submit("elaborate", sid, work, heavy=False)
@@ -362,7 +367,9 @@ def download(sid: int, kind: Literal["original", "summary", "notes"]):
         segs = ai.transcript_lines(sid)
         if not segs:
             raise HTTPException(404, "원본이 없습니다")
-        body = f"{title} 원본\n\n" + storage.transcript_text(segs)
+        hidden = sum(1 for x in segs if x.get("excluded"))
+        note = f"(숨긴 문장 {hidden}개 제외: 다른 목소리, 수업과 무관한 내용)\n" if hidden else ""
+        body = f"{title} 원본\n{note}\n" + storage.transcript_text(segs)
         label = "원본"
     else:
         o = db.one("SELECT path FROM ai_outputs WHERE session_id=? AND kind=?", (sid, kind))
@@ -373,6 +380,28 @@ def download(sid: int, kind: Literal["original", "summary", "notes"]):
     fname = storage.safe_name(f"{title} {label}.txt")
     return Response(body.encode("utf-8"), media_type="text/plain; charset=utf-8",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
+
+
+class SegmentPatch(BaseModel):
+    hidden: bool
+
+
+@app.patch("/api/segments/{seg_id}")
+def patch_segment(seg_id: int, body: SegmentPatch):
+    """Hide a line from the transcript and notes, or bring a hidden one back."""
+    seg = db.one("SELECT * FROM segments WHERE id=?", (seg_id,))
+    if not seg:
+        raise HTTPException(404, "문장을 찾을 수 없습니다")
+    if body.hidden:
+        db.execute("UPDATE segments SET excluded='manual', excluded_note=NULL WHERE id=?", (seg_id,))
+    else:
+        db.execute("UPDATE segments SET excluded=NULL, excluded_note='직접 되살림' WHERE id=?", (seg_id,))
+    return db.one("SELECT * FROM segments WHERE id=?", (seg_id,))
+
+
+@app.get("/api/templates")
+def templates():
+    return {k: ai.template(k) for k in ("summary", "notes")}
 
 
 @app.post("/api/segments/{seg_id}/translate")

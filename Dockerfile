@@ -11,10 +11,11 @@ RUN pnpm build
 FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 MALLOC_ARENA_MAX=2
-COPY backend/requirements.txt ./
+# LibreOffice converts PPT decks to PDF; Nanum fonts render Korean slides. (Before requirements.txt
+# so changing a Python dependency doesn't reinstall LibreOffice.)
 RUN apt-get update && apt-get install -y --no-install-recommends libreoffice-impress-nogui fonts-nanum \
     && rm -rf /var/lib/apt/lists/*
-# (LibreOffice converts PPT decks to PDF; Nanum fonts render Korean slides)
+COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
 COPY backend/app ./app
 COPY --from=web /web/dist ./static

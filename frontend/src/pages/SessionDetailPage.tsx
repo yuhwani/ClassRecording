@@ -14,18 +14,6 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "notes", label: AI_LABELS.notes },
 ];
 
-// Shown until 구체화 fills them in.
-const TEMPLATES: Record<AiKind, { title: string; hint: string }[]> = {
-  summary: [
-    { title: "오늘 수업한 내용", hint: "수업 흐름을 순서대로, 다룬 슬라이드 범위와 함께" },
-    { title: "중요 키워드", hint: "핵심 용어와 한 줄 설명" },
-    { title: "확실히 알아야 할 내용", hint: "교수님이 강조한 부분, 시험에 나올 만한 내용과 그 근거" },
-  ],
-  notes: [
-    { title: "구체적인 수업 정리", hint: "주제별로 개념 설명, 정의·공식·예시, 교수님이 덧붙인 설명을 슬라이드와 함께 보기 쉽게 정리" },
-  ],
-};
-
 const working = (d: SessionDetail) =>
   !!d.job && (d.job.status === "queued" || d.job.status === "running") || ["recorded", "transcribing"].includes(d.status);
 
@@ -33,6 +21,8 @@ export function SessionDetailPage() {
   const id = Number(useParams().id);
   const { data: s, reload, setData } = useLoad(() => api.session(id), [id], working, 3000);
   const { data: settings } = useLoad(api.settings, []);
+  const { data: templates } = useLoad(api.templates, []);
+  const [showHidden, setShowHidden] = useState(false);
   const [tab, setTab] = useState<Tab>("original");
   const [err, setErr] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -72,6 +62,7 @@ export function SessionDetailPage() {
     }
   };
 
+  const hiddenCount = s.segments.filter((x) => x.excluded).length;
   const hasContent = tab === "original" ? s.segments.length > 0 : !!s.outputs[tab];
   let elaborateHint = "";
   if (!settings?.anthropic_key_set) elaborateHint = "설정에서 Claude API 키를 등록하세요";
@@ -139,7 +130,19 @@ export function SessionDetailPage() {
               {transcribing && s.segments[0]?.source === "live" && (
                 <div className="muted small">지금은 실시간 받아쓰기본입니다. 정밀 받아쓰기가 끝나면 바뀝니다.</div>
               )}
+              {hiddenCount > 0 && (
+                <div className="row small hidden-bar">
+                  <span className="muted">
+                    교수님이 아닌 목소리와 수업과 무관한 내용 {hiddenCount}문장을 숨겼습니다. 원본 다운로드와 노트에서도 빠집니다.
+                  </span>
+                  <label className="toggle toggle-hidden">
+                    <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+                    숨긴 문장 보기
+                  </label>
+                </div>
+              )}
               <Transcript segments={s.segments} bookmarks={s.bookmarks} onSeek={s.audio_available ? seek : undefined}
+                showHidden={showHidden} editable={!transcribing}
                 onSegmentUpdate={(seg) => setData({ ...s, segments: s.segments.map((x) => (x.id === seg.id ? seg : x)) })} />
             </>
           )}
@@ -159,12 +162,7 @@ export function SessionDetailPage() {
             <div className="muted small">
               {elaborating ? "만드는 중입니다…" : "아직 비어 있습니다. 원본 탭에서 '구체화 시작'을 누르면 채워집니다."}
             </div>
-            {TEMPLATES[tab].map((sec) => (
-              <section key={sec.title}>
-                <h2>{sec.title}</h2>
-                <p className="placeholder">{sec.hint}</p>
-              </section>
-            ))}
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{templates?.[tab] ?? ""}</ReactMarkdown>
           </article>
         )
       )}

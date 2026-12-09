@@ -33,6 +33,11 @@ SYSTEM = """당신은 대학 강의 녹취록을 정리하는 조교입니다.
   강의자료에서 실제로 설명 중인 슬라이드를 찾아 그 슬라이드를 근거로 씁니다. 맞는 슬라이드가 없으면 슬라이드 없이 씁니다.
 - 슬라이드에 적힌 내용과 녹취록의 설명을 함께 써서, 음성 인식이 틀린 용어는 슬라이드 기준으로 바로잡습니다.
 
+녹취록에 대해:
+- 교수님이 아닌 목소리(학생끼리 하는 말)와 수업과 무관한 잡담은 이미 빠져 있습니다.
+- `[다른 사람]`이 붙은 줄은 교수님이 아닌 사람의 말 중 수업과 관련 있어서 남긴 것입니다 (예: 학생 질문). 질문과 교수님 답변으로 활용합니다.
+- 그래도 수업 내용, 시험, 과제와 상관없는 말이 남아 있으면 노트에 넣지 않습니다.
+
 규칙:
 - 설명, 요약, 정리는 모두 한국어로 씁니다. 영어 강의도 한국어로 정리합니다.
 - 전공 용어는 처음 나올 때 `한국어(English)`로 쓰고, 이후에는 한국어로 씁니다. 한국어 번역어가 어색하면 영어 그대로 둡니다.
@@ -41,22 +46,31 @@ SYSTEM = """당신은 대학 강의 녹취록을 정리하는 조교입니다.
 - 근거 위치는 `(슬라이드 7-12, 12:34)`처럼 슬라이드와 시각으로 표시합니다. 슬라이드가 없으면 시각만 씁니다.
 - 결과는 Markdown 본문만 출력합니다. 앞뒤 인사말이나 설명은 쓰지 않습니다."""
 
-TASKS = {
-    "summary": """위 강의의 요약 노트를 한국어로 만드세요. 아래 세 제목을 그대로 쓰고, 다른 제목은 추가하지 않습니다.
-## 오늘 수업한 내용
-(수업 흐름을 순서대로 5~10개 항목으로. 항목마다 다룬 슬라이드 범위)
-## 중요 키워드
-(`**키워드**: 한 줄 설명 (슬라이드)` 형식으로 8~15개)
-## 확실히 알아야 할 내용
-(교수님이 강조한 부분, "중요하다", "시험에 나온다", "꼭 기억하라" 같은 발화, 중요 표시 시점 근처 내용을 우선.
-번호 목록으로, 항목마다 왜 중요한지와 근거)""",
-    "notes": """위 강의의 정리 노트를 한국어로 만드세요. 나중에 이 노트만 보고 공부할 수 있게 구체적으로 씁니다.
-- 주제가 바뀔 때마다 `## 주제 이름 (슬라이드 7-3 ~ 7-8)` 제목을 붙입니다.
-- 각 주제 아래에 개념 설명, 정의·공식·코드, 예시, 교수님이 덧붙인 설명(슬라이드에 없는 말)을 나눠 씁니다.
-- 표, 목록, 굵은 글씨를 써서 보기 쉽게 정리합니다.
-- 슬라이드만 있고 수업에서 다루지 않은 부분은 맨 끝 `## 수업에서 다루지 않은 슬라이드`에 페이지만 적습니다.""",
-}
 LABELS = {"summary": "요약 노트", "notes": "정리 노트"}
+_TEMPLATE_DIR = Path(__file__).parent / "templates"
+
+
+def template(kind: str) -> str:
+    """Note template. A copy in DATA_DIR/templates/<kind>.md overrides the built-in one."""
+    from .config import DATA_DIR
+
+    custom = DATA_DIR / "templates" / f"{kind}.md"
+    return (custom if custom.exists() else _TEMPLATE_DIR / f"{kind}.md").read_text(encoding="utf-8")
+
+
+_PURPOSE = {
+    "summary": ("요약 노트는 '오늘 전체적으로 어떤 내용과 개념을 공부했고, 그중 교수님이 무엇을 강조하셨는지'를 "
+                "한눈에 보는 노트입니다. 짧고 굵게 씁니다. 자세한 설명은 정리 노트의 몫입니다."),
+    "notes": ("정리 노트는 '교수님의 수업 설명을 바탕으로 자세하게 정리한' 노트입니다. "
+              "나중에 이 노트만 읽어도 수업을 다시 들은 것처럼 공부할 수 있게, 설명의 흐름과 이유까지 씁니다."),
+}
+
+
+def task_prompt(kind: str) -> str:
+    return (f"위 강의로 {LABELS[kind]}를 한국어로 만드세요.\n{_PURPOSE[kind]}\n\n"
+            "아래 템플릿의 제목과 구성을 그대로 따릅니다. `{…}` 안의 안내문은 실제 내용으로 바꾸고, 안내문 자체는 남기지 않습니다. "
+            "표의 행, 번호 목록, 주제 절은 내용만큼 늘립니다. 해당 내용이 없는 절은 '없음'이라고 씁니다.\n\n"
+            f"<템플릿>\n{template(kind)}</템플릿>")
 
 
 class AIError(RuntimeError):
@@ -147,7 +161,9 @@ def _material_blocks(d: Path) -> list[dict]:
 def _context(session: dict, transcript: str, d: Path) -> list[dict]:
     bms = db.query("SELECT at_ms, note FROM bookmarks WHERE session_id=? ORDER BY at_ms", (session["id"],))
     bm_text = ", ".join(f"[{storage.fmt_ts(b['at_ms'])}]{' ' + b['note'] if b['note'] else ''}" for b in bms) or "없음"
-    header = (f"<강의 정보>\n과목: {session['course_name']}\n날짜: {session['date']}\n"
+    deck = (f"{session['deck']} (슬라이드 표시 앞 번호: {session['deck_prefix'] or '없음'})"
+            if session.get("deck") else "없음")
+    header = (f"<강의 정보>\n과목: {session['course_name']}\n날짜: {session['date']}\n강의자료: {deck}\n"
               f"주 언어: {'한국어' if session['language'] == 'ko' else '영어'}\n용어집: {session['glossary'] or '없음'}\n"
               f"중요 표시 시점: {bm_text}\n</강의 정보>\n\n<녹취록>\n{transcript}\n</녹취록>")
     blocks = _material_blocks(d)
@@ -176,8 +192,77 @@ def run_task(session_id: int, kind: str):
     if not transcript.strip():
         raise AIError("받아쓴 내용이 없습니다.")
     # Same prefix (materials + transcript) for both tasks: the second call reads it from the prompt cache.
-    text, msg = _call(model, _context(s, transcript, d) + [{"type": "text", "text": TASKS[kind]}])
+    text, msg = _call(model, _context(s, transcript, d) + [{"type": "text", "text": task_prompt(kind)}])
     _save(session_id, d, kind, model, text, msg.usage.input_tokens, msg.usage.output_tokens, _cost(model, msg.usage))
+
+
+CLASSIFY_PROMPT = """아래는 강의 녹취록입니다. 각 줄은 `#번호 [시각] (화자) 내용`입니다.
+화자는 목소리로 자동 구분한 것입니다: (교수) = 강의하는 사람, (다른 사람) = 마이크 근처의 학생 등.
+
+두 가지를 골라 주세요.
+1. off_topic: (교수) 줄 중에서 수업 내용·시험·과제와 상관없는 줄.
+   예: 개인적인 잡담, 수업과 무관한 농담이나 신변 이야기, 마이크·장비 점검, 출석 부르기, 쉬는 시간 안내.
+   남길 것: 개념을 설명하려고 드는 예시나 비유, 시험·과제·성적·다음 수업 공지, 학생 질문에 대한 답변.
+   애매하면 고르지 않습니다 (남깁니다).
+2. relevant_other: (다른 사람) 줄 중에서 수업과 관련 있는 줄. 예: 교수님께 하는 질문, 수업 내용에 대한 대답.
+   학생끼리 하는 잡담은 고르지 않습니다.
+
+reason은 한국어로 짧게 씁니다 (예: "개인적인 잡담", "출석 확인")."""
+
+CLASSIFY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "off_topic": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"id": {"type": "integer"}, "reason": {"type": "string"}},
+            "required": ["id", "reason"], "additionalProperties": False}},
+        "relevant_other": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["off_topic", "relevant_other"],
+    "additionalProperties": False,
+}
+
+
+def classify_lines(session_id: int) -> dict:
+    """First step of 구체화: hide lecturer lines unrelated to the class, keep other voices that matter
+    (e.g. a student's question). Only touches lines not hidden by hand. Returns counts."""
+    s = storage.session_row(session_id)
+    segs = [x for x in transcript_lines(session_id) if x["source"] == "refined" and x["excluded"] != "manual"]
+    if not segs:
+        return {"off_topic": 0, "relevant_other": 0}
+    model = settings_store.load()["models"]["summary"]
+    lines = "\n".join(f"#{x['id']} [{storage.fmt_ts(x['start_ms'])}] ({'다른 사람' if x['speaker'] == 'other' else '교수'}) "
+                      f"{x['text']}" for x in segs)
+    content = [{"type": "text", "text": f"<과목>{s['course_name']}</과목>\n<녹취록>\n{lines}\n</녹취록>"},
+               {"type": "text", "text": CLASSIFY_PROMPT}]
+    try:
+        with _client().beta.messages.stream(
+            model=model, max_tokens=16000,
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": CLASSIFY_SCHEMA}},
+            messages=[{"role": "user", "content": content}], **_extra(model),
+        ) as stream:
+            msg = stream.get_final_message()
+    except anthropic.AuthenticationError:
+        raise AIError("Claude API 키가 올바르지 않습니다.")
+    except anthropic.APIConnectionError:
+        raise AIError("인터넷 연결을 확인하세요.")
+    except anthropic.APIStatusError as e:
+        raise AIError(f"Claude API 오류 ({e.status_code}): {e.message}")
+    import json
+
+    result = json.loads(_text_of(msg))
+    ids = {x["id"]: x for x in segs}
+    off = [(o["id"], o["reason"][:60]) for o in result["off_topic"]
+           if o["id"] in ids and ids[o["id"]]["speaker"] == "lecturer"]
+    keep = [i for i in result["relevant_other"] if i in ids and ids[i]["speaker"] == "other"]
+    with db.tx() as c:
+        for i, reason in off:
+            c.execute("UPDATE segments SET excluded='off_topic', excluded_note=? WHERE id=?", (reason, i))
+        for i in keep:
+            c.execute("UPDATE segments SET excluded=NULL, excluded_note='수업 관련 질문·대답이라 남김' WHERE id=?", (i,))
+    log.info("classify session %s: off_topic %d, kept other %d, cost $%.4f", session_id, len(off), len(keep),
+             _cost(model, msg.usage))
+    return {"off_topic": len(off), "relevant_other": len(keep)}
 
 
 def translate_segment(segment_id: int) -> str:

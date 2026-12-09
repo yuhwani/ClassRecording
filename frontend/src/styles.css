@@ -229,3 +229,18 @@ section.card { margin-bottom: 16px; }
   .grid2, .choice { grid-template-columns: 1fr; }
   .sidebar { width: 150px; }
 }
+
+/* hidden lines (other voices, off-topic) */
+.seg.hidden-seg { opacity: 0.55; background: repeating-linear-gradient(135deg, transparent 0 8px, #f6f7f9 8px 16px); }
+.seg.hidden-seg .seg-text { text-decoration: line-through; text-decoration-color: #c4c9d1; }
+.seg-tags { display: flex; gap: 6px; align-items: center; margin-bottom: 2px; flex-wrap: wrap; }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #eef1f6; color: #4b5563; border: 1px solid var(--line); }
+.tag.warn { background: #fff4e5; color: var(--warn); border-color: #f6dfa4; }
+.seg-actions { display: flex; gap: 4px; align-items: center; }
+.seg .hide-btn { visibility: hidden; }
+.seg:hover .hide-btn { visibility: visible; }
+.toggle-hidden { margin-left: auto; }
+.hidden-bar { margin-bottom: 8px; background: #fffbea; border: 1px solid #f6dfa4; border-radius: 8px; padding: 6px 10px; }
+.markdown.template { color: #9aa3af; }
+.markdown.template h1, .markdown.template h2, .markdown.template h3 { color: #6b7280; }
+.markdown.template td, .markdown.template th { border-style: dashed; }

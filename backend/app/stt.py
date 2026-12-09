@@ -27,6 +27,22 @@ STICKY_THRESHOLD = 0.6
 MIN_LID_SECONDS = 1.0
 
 
+def _join(segs) -> str:
+    """Join decoded pieces, dropping likely hallucinations: Whisper invents text such as "감사합니다"
+    on near-silent audio; those pieces have a high no-speech probability and low confidence."""
+    return " ".join(x.text.strip() for x in segs if not (x.no_speech_prob > 0.6 and x.avg_logprob < -0.7)).strip()
+
+
+# Whisper's stock phrases on silence or noise (it learned them from video subtitles).
+HALLUCINATIONS = {"감사합니다", "시청해주셔서 감사합니다", "시청해 주셔서 감사합니다", "구독과 좋아요 부탁드립니다",
+                  "다음 영상에서 만나요", "MBC 뉴스", "thank you", "thanks for watching", "you"}
+
+
+def is_hallucination(text: str, dur_s: float) -> bool:
+    """A short piece whose whole text is one of Whisper's stock phrases."""
+    return dur_s < 2.0 and text.strip(" .!?~").lower() in HALLUCINATIONS
+
+
 class Engine:
     """Thread-safe wrapper around one faster-whisper model (shared by all sessions)."""
 
@@ -76,7 +92,7 @@ class Engine:
             try:
                 segs, _ = m.transcribe(audio, language=lang, beam_size=beam_size, condition_on_previous_text=False,
                                        without_timestamps=True, initial_prompt=prompt or None, vad_filter=False)
-                text = " ".join(x.text.strip() for x in segs).strip()
+                text = _join(segs)
             finally:
                 del m.encode
             return text, lang
@@ -86,7 +102,7 @@ class Engine:
             segs, _ = self.model.transcribe(audio, language=lang, beam_size=beam_size,
                                             condition_on_previous_text=False, without_timestamps=True,
                                             initial_prompt=prompt or None, vad_filter=False)
-            return " ".join(s.text.strip() for s in segs).strip()
+            return _join(segs)
 
 
 class LangTracker:
@@ -292,7 +308,7 @@ class LiveTranscriber:
         dur = len(audio) / SR
         text, lang = self.engine.transcribe_detect(audio, lambda p: self.lang.decide(p, dur),
                                                    beam_size=self.FINAL_BEAM, prompt=self.prompt)
-        if text:
+        if text and not is_hallucination(text, dur):
             self.emit(LiveEvent("final", text, lang, self._ms(s), self._ms(e)))
 
     def _finalize_all(self):
@@ -314,24 +330,43 @@ class LiveTranscriber:
 
 
 def refine(audio: np.ndarray, primary: str, prompt: str = "",
-           progress: Callable[[float], None] | None = None, cut_ms: list[int] | None = None) -> list[dict]:
+           progress: Callable[[float], None] | None = None, cut_ms: list[int] | None = None,
+           detect_speakers: bool = True) -> list[dict]:
     """High-accuracy pass over a whole recording. Returns segments with ms timestamps.
 
-    Segments are at most ~25 s and never cross a slide turn (`cut_ms`), so each one maps to
-    exactly one slide. Cuts snap to the quietest point nearby so words are not split.
+    Segments are at most ~25 s and never cross a slide turn (`cut_ms`) or a change of voice,
+    so each one maps to exactly one slide and one speaker (lecturer / other).
+    Cuts snap to the quietest point nearby so words are not split.
     """
+    from . import speakers
+
+    report = progress or (lambda _p: None)
+    spans = speech_spans(audio, max_speech_s=25)
+    others: list[tuple[int, int]] = []
+    if detect_speakers:
+        try:
+            others = speakers.other_intervals(audio, spans, progress=lambda p: report(p * 0.15))
+        except Exception:  # never lose the transcript because the voice check failed
+            log.exception("speaker check failed; keeping every voice")
+    edges = [x for iv in others for x in iv]
+    cuts = sorted({quietest(audio, int(ms * SR / 1000)) for ms in (cut_ms or []) if 0 < ms * SR / 1000 < len(audio)}
+                  | {quietest(audio, x, radius_s=0.5) for x in edges if 0 < x < len(audio)})
+    groups = group_spans_bounded(split_at(spans, cuts), cuts, max_len_s=25)   # fewer, fuller 30 s windows
+
     engine = Engine.get(config.STT_REFINE_MODEL)
     tracker = LangTracker(primary)
-    cuts = sorted({quietest(audio, int(ms * SR / 1000)) for ms in (cut_ms or []) if 0 < ms * SR / 1000 < len(audio)})
-    spans = split_at(speech_spans(audio, max_speech_s=25), cuts)
-    groups = group_spans_bounded(spans, cuts, max_len_s=25)   # fewer, fuller 30 s windows
     out = []
     for i, (s, e) in enumerate(groups):
+        other = speakers.overlap_ratio(s, e, others) >= 0.5
         chunk = audio[s:e]
         dur = len(chunk) / SR
-        text, lang = engine.transcribe_detect(chunk, lambda p: tracker.decide(p, dur), beam_size=5, prompt=prompt)
-        if text:
-            out.append({"start_ms": int(s * 1000 / SR), "end_ms": int(e * 1000 / SR), "lang": lang, "text": text})
-        if progress:
-            progress((i + 1) / max(1, len(groups)))
+        if other:  # don't let a neighbour's voice flip the lecture's language tracking
+            lang = "ko" if engine.p_korean(chunk) >= 0.5 else "en"
+            text = engine.transcribe(chunk, lang, beam_size=5, prompt=prompt)
+        else:
+            text, lang = engine.transcribe_detect(chunk, lambda p: tracker.decide(p, dur), beam_size=5, prompt=prompt)
+        if text and not is_hallucination(text, dur):
+            out.append({"start_ms": int(s * 1000 / SR), "end_ms": int(e * 1000 / SR), "lang": lang, "text": text,
+                        "speaker": "other" if other else "lecturer"})
+        report(0.15 + 0.85 * (i + 1) / max(1, len(groups)))
     return out
