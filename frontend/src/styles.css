@@ -321,3 +321,33 @@ section.card { margin-bottom: 16px; }
   font-size: 20px; font-weight: 700; color: var(--accent); pointer-events: none;
 }
 .live-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-color: #f3c0bc; background: #fff5f4; }
+
+/* 실시간 녹음: folders */
+.crumbs { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 14px; }
+.crumb { font: inherit; background: none; border: none; padding: 2px 4px; color: var(--accent); cursor: pointer; }
+.crumb.here { color: var(--muted); cursor: default; }
+.crumb-sep { color: var(--muted); }
+.folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+.folder-card {
+  position: relative; display: flex; flex-direction: column; gap: 6px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; cursor: pointer; min-height: 132px;
+}
+.folder-card:hover { border-color: #b9c8e6; box-shadow: 0 2px 8px rgba(31, 60, 120, 0.06); }
+.folder-card.editing { cursor: default; border-color: var(--accent); }
+.folder-icon { font-size: 34px; line-height: 1; }
+.folder-name { font-weight: 700; font-size: 16px; word-break: break-all; }
+.folder-lang { position: absolute; top: 14px; right: 14px; }
+.folder-actions { position: absolute; bottom: 10px; right: 10px; display: flex; gap: 2px; visibility: hidden; }
+.folder-card:hover .folder-actions, .folder-card:focus-within .folder-actions { visibility: visible; }
+.folder-layout { display: grid; grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.new-rec .grid2 { grid-template-columns: 1fr 1fr; }
+.mark-on { color: var(--ok); font-weight: 700; }
+@media (max-width: 1000px) { .folder-layout { grid-template-columns: 1fr; } }
+
+/* 스크립트 다운로드 */
+.dl-table tbody tr { cursor: pointer; }
+.dl-table tr.dl-group td { background: #f7f9fc; }
+.dl-table tr.picked td { background: #eef4ff; }
+.dl-table input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+a.doc-pill { text-decoration: none; display: inline-block; }
+a.disabled-link { pointer-events: none; opacity: 0.5; }

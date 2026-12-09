@@ -83,7 +83,6 @@ export function SessionDetailPage() {
   };
 
   const hiddenCount = s.segments.filter((x) => x.excluded).length;
-  const hasContent = tab === "original" ? s.segments.length > 0 : !!s.outputs[tab];
   let elaborateHint = "";
   if (!settings?.anthropic_key_set) elaborateHint = "설정에서 Claude API 키를 등록하세요";
   else if (transcribing) elaborateHint = "녹음과 받아쓰기가 끝나면 누를 수 있습니다";
@@ -139,9 +138,6 @@ export function SessionDetailPage() {
             {t.key !== "original" && s.outputs[t.key as AiKind] && <span className="dot-done" title="만들어짐" />}
           </button>
         ))}
-        <span className="spacer" />
-        <a className={`btn tiny${hasContent ? "" : " disabled-link"}`} href={hasContent ? api.downloadUrl(id, tab) : undefined}
-          download aria-disabled={!hasContent}>⬇ .txt 다운로드</a>
       </div>
 
       {tab === "original" && (

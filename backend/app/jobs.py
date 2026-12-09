@@ -29,6 +29,12 @@ def get(job_id: str) -> dict | None:
     return _jobs.get(job_id)
 
 
+def for_course(course_id: int) -> list[dict]:
+    """Jobs of the course's sessions (any state)."""
+    ids = {r["id"] for r in db.query("SELECT id FROM sessions WHERE course_id=?", (course_id,))}
+    return [_jobs[jid] for sid, jid in _session_job.items() if sid in ids and jid in _jobs]
+
+
 def for_session(session_id: int) -> dict | None:
     jid = _session_job.get(session_id)
     return _jobs.get(jid) if jid else None

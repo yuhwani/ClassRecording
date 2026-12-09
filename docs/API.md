@@ -65,9 +65,10 @@ interface Settings {
 
 | 메서드 | 경로 | 요청 | 응답 |
 |---|---|---|---|
-| GET | `/api/courses` | | `Course[]` |
+| GET | `/api/courses` | | `Course[]` (폴더 목록 · `session_count`, `last_date`, `total_s` 포함) |
 | POST | `/api/courses` | `{name, language}` | `Course` |
-| PATCH | `/api/courses/{id}` | `Partial<Course>` | `Course` |
+| PATCH | `/api/courses/{id}` | `Partial<Course>` | `Course` (이름을 바꾸면 디스크 폴더도 옮김) |
+| DELETE | `/api/courses/{id}` | | 폴더와 안의 녹음·요약·노트 전부 삭제 (녹음·작업 중이면 409) |
 | GET | `/api/courses/{id}/folder-materials` | | `Material[]` (연결된 로컬 폴더의 PDF·PPT) |
 | GET | `/api/sessions` | `?course_id=` | `SessionSummary[]` (최신순) |
 | POST | `/api/sessions` | `{course_id, date, language, source}` | `SessionSummary` (폴더 생성, status=recording) |
@@ -83,6 +84,7 @@ interface Settings {
 | GET | `/api/templates` | | `{summary: string, notes: string}` 노트 템플릿 (Markdown). `DATA_DIR/templates/<kind>.md`가 있으면 그걸 씀 |
 | POST | `/api/sessions/{id}/delete-original` | | `SessionSummary`. 받아쓰기·슬라이드 기록·녹음 파일 삭제 (노트는 남김). 한 번만. 노트가 하나도 없으면 남는 것이 없으므로 수업 기록 전체를 지우고 `{"removed": true}` |
 | GET | `/api/sessions/{id}/download/{original\|summary\|notes}` | | `.txt` 첨부 파일 |
+| GET | `/api/downloads.zip?ids=1,2&kinds=original,summary,notes` | | 고른 수업의 문서를 폴더별로 묶은 `.zip` |
 | POST | `/api/segments/{id}/translate` | | `Segment` (text_ko 채워짐) |
 | GET | `/api/jobs/{id}` | | `Job` |
 | GET | `/api/settings` | | `Settings` |

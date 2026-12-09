@@ -4,6 +4,7 @@ import { fmtTime } from "./api/client";
 import { Popout } from "./components/Popout";
 import { useRecorder } from "./hooks";
 import { liveWindow, useLiveWindow } from "./liveWindow";
+import { DownloadsPage } from "./pages/DownloadsPage";
 import { LivePage, LiveScreen } from "./pages/LivePage";
 import { SessionDetailPage } from "./pages/SessionDetailPage";
 import { SessionsPage } from "./pages/SessionsPage";
@@ -39,6 +40,7 @@ export function App() {
         </div>
         <NavLink to="/" end title="실시간 녹음"><span className="ico">●</span><span className="label">실시간 녹음</span></NavLink>
         <NavLink to="/sessions" title="수업 목록"><span className="ico">📚</span><span className="label">수업 목록</span></NavLink>
+        <NavLink to="/downloads" title="스크립트 다운로드"><span className="ico">⬇️</span><span className="label">스크립트 다운로드</span></NavLink>
         <NavLink to="/settings" title="설정"><span className="ico">⚙️</span><span className="label">설정</span></NavLink>
         {rec.active && rec.sessionId && (
           <NavLink to={`/sessions/${rec.sessionId}`} className="now-recording" title="녹음 중 (원본 보기)">
@@ -53,6 +55,7 @@ export function App() {
           <Route path="/live/:id" element={<LivePage />} />
           <Route path="/sessions" element={<SessionsPage />} />
           <Route path="/sessions/:id" element={<SessionDetailPage />} />
+          <Route path="/downloads" element={<DownloadsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

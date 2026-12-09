@@ -10,6 +10,9 @@ export interface Course {
   language: Lang;
   glossary: string;
   materials_subdir: string | null;
+  session_count?: number;   // recordings in the folder (GET /api/courses)
+  last_date?: string | null;
+  total_s?: number;
 }
 
 export interface SessionSummary {

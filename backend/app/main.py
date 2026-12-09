@@ -61,7 +61,30 @@ class CoursePatch(BaseModel):
 
 @app.get("/api/courses")
 def list_courses():
-    return db.query("SELECT * FROM courses ORDER BY name")
+    """Courses are the folders of 실시간 녹음; each comes with how many recordings it holds."""
+    return db.query("SELECT c.*, COUNT(s.id) AS session_count, MAX(s.date) AS last_date, "
+                    "COALESCE(SUM(s.duration_s), 0) AS total_s FROM courses c LEFT JOIN sessions s ON s.course_id=c.id "
+                    "GROUP BY c.id ORDER BY c.name")
+
+
+def _course_busy(cid: int) -> bool:
+    return bool(db.one("SELECT 1 FROM sessions WHERE course_id=? AND status IN ('recording','recorded','transcribing')",
+                       (cid,))) or any(j["status"] in ("queued", "running") for j in jobs.for_course(cid))
+
+
+@app.delete("/api/courses/{cid}")
+def delete_course(cid: int):
+    """Delete a folder with every recording and note in it."""
+    c = db.one("SELECT * FROM courses WHERE id=?", (cid,))
+    if not c:
+        raise HTTPException(404, "폴더가 없습니다")
+    if _course_busy(cid):
+        raise HTTPException(409, "녹음이나 받아쓰기가 진행 중인 폴더는 지울 수 없습니다")
+    for r in db.query("SELECT id FROM sessions WHERE course_id=?", (cid,)):
+        storage.drop_session(r["id"])
+    shutil.rmtree(storage.DATA_DIR / storage.safe_name(c["name"]), ignore_errors=True)
+    db.execute("DELETE FROM courses WHERE id=?", (cid,))
+    return {"deleted": cid}
 
 
 @app.post("/api/courses")
@@ -78,11 +101,40 @@ def create_course(body: CourseIn):
 @app.patch("/api/courses/{cid}")
 def patch_course(cid: int, body: CoursePatch):
     fields = body.model_dump(exclude_unset=True)
+    c = db.one("SELECT * FROM courses WHERE id=?", (cid,))
+    if not c:
+        raise HTTPException(404, "폴더가 없습니다")
+    if "name" in fields:
+        new = (fields["name"] or "").strip()
+        if not new:
+            raise HTTPException(400, "폴더 이름을 입력하세요")
+        if db.one("SELECT id FROM courses WHERE name=? AND id<>?", (new, cid)):
+            raise HTTPException(409, "같은 이름의 폴더가 있습니다")
+        if new != c["name"]:
+            if _course_busy(cid):
+                raise HTTPException(409, "녹음이나 받아쓰기가 끝난 뒤에 이름을 바꿀 수 있습니다")
+            _move_course_dir(c["name"], new)
+        fields["name"] = new
     if "materials_subdir" in fields and fields["materials_subdir"]:
         _materials_folder(fields["materials_subdir"])  # validates
     for k, v in fields.items():
         db.execute(f"UPDATE courses SET {k}=? WHERE id=?", (v, cid))
     return db.one("SELECT * FROM courses WHERE id=?", (cid,))
+
+
+def _move_course_dir(old: str, new: str):
+    """Rename the course's folder on disk and the paths stored for its sessions and notes."""
+    src, dst = storage.DATA_DIR / storage.safe_name(old), storage.DATA_DIR / storage.safe_name(new)
+    if src == dst or not src.exists():
+        return
+    if dst.exists():
+        raise HTTPException(409, f"'{dst.name}' 폴더가 이미 디스크에 있습니다")
+    src.rename(dst)
+    with db.tx() as t:
+        for table, col in (("sessions", "dir"), ("ai_outputs", "path")):
+            t.execute(f"UPDATE {table} SET {col} = ? || substr({col}, ?) WHERE {col} LIKE ?",
+                      (str(dst), len(str(src)) + 1, str(src) + "/%"))
+            t.execute(f"UPDATE {table} SET {col} = ? WHERE {col} = ?", (str(dst), str(src)))
 
 
 def _materials_folder(subdir: str) -> Path:
@@ -376,27 +428,63 @@ def delete_original(sid: int):
     return _summary(sid)
 
 
-@app.get("/api/sessions/{sid}/download/{kind}")
-def download(sid: int, kind: Literal["original", "summary", "notes"]):
-    s = _session_or_404(sid)
+DocKind = Literal["original", "summary", "notes"]
+DOC_LABELS = {"original": "원본", **ai.LABELS}
+
+
+def _document(s: dict, kind: str) -> tuple[str, str] | None:
+    """(file name, text) of one of a session's documents, or None if it doesn't exist."""
+    sid = s["id"]
     title = f"{s['course_name']} {s['date']}" + (f" ({s['seq']})" if s["seq"] > 1 else "")
     if kind == "original":
         segs = ai.transcript_lines(sid)
         if not segs:
-            raise HTTPException(404, "원본이 없습니다")
+            return None
         hidden = sum(1 for x in segs if x.get("excluded"))
         note = f"(숨긴 문장 {hidden}개 제외: 다른 목소리, 수업과 무관한 내용)\n" if hidden else ""
         body = f"{title} 원본\n{note}\n" + storage.transcript_text(segs)
-        label = "원본"
     else:
         o = db.one("SELECT path FROM ai_outputs WHERE session_id=? AND kind=?", (sid, kind))
         if not o or not Path(o["path"]).exists():
-            raise HTTPException(404, "아직 만들어지지 않았습니다")
+            return None
         body = Path(o["path"]).read_text(encoding="utf-8")
-        label = ai.LABELS[kind]
-    fname = storage.safe_name(f"{title} {label}.txt")
-    return Response(body.encode("utf-8"), media_type="text/plain; charset=utf-8",
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
+    return storage.safe_name(f"{title} {DOC_LABELS[kind]}.txt"), body
+
+
+def _attachment(data: bytes, fname: str, media: str) -> Response:
+    return Response(data, media_type=media, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"})
+
+
+@app.get("/api/sessions/{sid}/download/{kind}")
+def download(sid: int, kind: DocKind):
+    doc = _document(_session_or_404(sid), kind)
+    if not doc:
+        raise HTTPException(404, "원본이 없습니다" if kind == "original" else "아직 만들어지지 않았습니다")
+    return _attachment(doc[1].encode("utf-8"), doc[0], "text/plain; charset=utf-8")
+
+
+@app.get("/api/downloads.zip")
+def download_zip(ids: str, kinds: str = "original,summary,notes"):
+    """Several documents at once: ids=1,2,3 and kinds=original,summary,notes -> one .zip with a
+    folder per course. Documents that don't exist (e.g. notes not made yet) are skipped."""
+    import io
+    import zipfile
+    want = [k for k in kinds.split(",") if k in DOC_LABELS]
+    buf = io.BytesIO()
+    n = 0
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for sid in {int(x) for x in ids.split(",") if x.strip().isdigit()}:
+            s = _summary(sid)
+            if not s:
+                continue
+            for k in want:
+                doc = _document(s, k)
+                if doc:
+                    z.writestr(f"{storage.safe_name(s['course_name'])}/{doc[0]}", doc[1])
+                    n += 1
+    if not n:
+        raise HTTPException(404, "받을 수 있는 파일이 없습니다")
+    return _attachment(buf.getvalue(), f"스크립트 {dt.date.today().isoformat()}.zip", "application/zip")
 
 
 class SegmentPatch(BaseModel):

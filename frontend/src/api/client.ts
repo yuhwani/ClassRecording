@@ -32,6 +32,8 @@ export const api = {
   courses: () => req<Course[]>("GET", "/api/courses"),
   createCourse: (name: string, language: Lang) => req<Course>("POST", "/api/courses", { name, language }),
   patchCourse: (id: number, patch: Partial<Course>) => req<Course>("PATCH", `/api/courses/${id}`, patch),
+  deleteCourse: (id: number) => req<{ deleted: number }>("DELETE", `/api/courses/${id}`),
+  zipUrl: (ids: number[], kinds: string[]) => `/api/downloads.zip?ids=${ids.join(",")}&kinds=${kinds.join(",")}`,
   materialsFolders: () => req<string[]>("GET", "/api/materials-folders"),
   folderMaterials: (courseId: number) => req<Material[]>("GET", `/api/courses/${courseId}/folder-materials`),
 
