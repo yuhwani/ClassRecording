@@ -27,6 +27,9 @@ export interface SessionSummary {
   deck: string | null;          // loaded lecture PDF
   deck_prefix: string | null;   // "7" -> slide labels "7-12"
   original_deleted: number;
+  segment_count: number;        // transcript lines (0 after the original was deleted)
+  has_summary: number;          // 요약 노트 made (0/1)
+  has_notes: number;            // 정리 노트 made (0/1)
 }
 
 export interface Segment {

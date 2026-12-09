@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { blockStrayDrops } from "../deckDrop";
 
 export const POPOUT_NAME = "classrecording-live";
 export const POPOUT_FEATURES = "width=1440,height=900";
@@ -40,6 +41,7 @@ export function Popout({ title, onClose, onBlocked, children }: {
     });
     w.document.body.innerHTML = "";
     w.document.body.className = "popout-body";
+    blockStrayDrops(w);
     const div = w.document.createElement("div");
     div.className = "popout-root";
     w.document.body.appendChild(div);

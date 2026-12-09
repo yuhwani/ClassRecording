@@ -8,6 +8,7 @@ import { LevelMeter } from "../components/LevelMeter";
 import { PdfViewer } from "../components/PdfViewer";
 import { Popout } from "../components/Popout";
 import { Transcript } from "../components/Transcript";
+import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
 import { useLoad, useRecorder } from "../hooks";
 
 const CONN_LABEL = { connecting: "연결 중", open: "저장 중", reconnecting: "재연결 중 (녹음은 계속됨)", closed: "연결 안 됨" };
@@ -178,10 +179,16 @@ function Workspace(p: WsProps) {
   const segments = mine ? rec.segments : session.segments;
   const deck = session.deck;
   const [prefix, setPrefix] = useState(session.deck_prefix ?? "");
+  const [dropErr, setDropErr] = useState<string | null>(null);
+  const deckDrop = useDeckDrop((f) => { setDropErr(null); p.onLoadDeck(f); },
+    (name) => setDropErr(`${name}: PDF 또는 PPT 파일만 불러올 수 있습니다.`));
   useEffect(() => setPrefix(session.deck_prefix ?? ""), [session.deck_prefix]);
 
   return (
-    <div className="ws">
+    <div className="ws" {...deckDrop.handlers}>
+      {deckDrop.over && (
+        <div className="drop-overlay">📄 여기에 놓으면 강의자료로 불러옵니다{deck ? " (지금 자료를 바꿉니다)" : ""}</div>
+      )}
       <div className="ws-head">
         <div className="ws-title">
           <strong>{session.course_name}</strong>
@@ -217,8 +224,8 @@ function Workspace(p: WsProps) {
 
       <div className="ws-tools">
         <label className="btn tiny">
-          📄 {deck ? "다른 자료 불러오기" : "강의자료 불러오기 (PDF·PPT)"}
-          <input type="file" accept=".pdf,.ppt,.pptx,.odp" hidden onChange={(e) => p.onLoadDeck(e.target.files?.[0])} />
+          📄 {deck ? "다른 자료 불러오기" : "강의자료 불러오기 (PDF·PPT, 끌어다 놓기 가능)"}
+          <input type="file" accept={DECK_ACCEPT} hidden onChange={(e) => p.onLoadDeck(e.target.files?.[0])} />
         </label>
         {deck && (
           <>
@@ -243,6 +250,7 @@ function Workspace(p: WsProps) {
       {mine && rec.notice && <div className="banner">{rec.notice}</div>}
       {mine && rec.sttLagMs > 5000 && <div className="banner">받아쓰기가 {Math.round(rec.sttLagMs / 1000)}초 밀려 있습니다. 녹음은 정상적으로 저장되고 있습니다.</div>}
       {p.err && <div className="banner error">{p.err}</div>}
+      {dropErr && <div className="banner error">{dropErr}</div>}
 
       <div className={`ws-body${deck ? " with-deck" : ""}${deck && !p.showTranscript ? " no-transcript" : ""}`}>
         {deck && (

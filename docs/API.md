@@ -78,10 +78,10 @@ interface Settings {
 | POST | `/api/sessions/{id}/deck/link` | `{name, prefix?}` (과목 자료 폴더의 파일) | `SessionSummary` |
 | PATCH | `/api/sessions/{id}/deck` | `{prefix}` | `SessionSummary` (이후 넘기는 페이지부터 적용) |
 | GET | `/api/sessions/{id}/deck` | | PDF |
-| POST | `/api/sessions/{id}/elaborate` | | `Job`. 구체화: ① 수업과 무관한 문장 숨김 ② 요약 노트 ③ 정리 노트 (Claude). 수업당 한 번, 받아쓰기가 끝난 뒤 |
+| POST | `/api/sessions/{id}/elaborate` | | `Job`. 구체화: ① 수업과 무관한 문장 숨김 ② 요약 노트 ③ 정리 노트 (Claude). 수업당 한 번, 받아쓰기가 끝난 뒤. 40분이 넘는 강의의 정리 노트는 약 30분 구간(슬라이드가 바뀌는 곳에서 자름)으로 나눠 만든 뒤 이어 붙임 |
 | PATCH | `/api/segments/{id}` | `{hidden: boolean}` | `Segment`. 문장 직접 숨기기 / 되살리기 |
 | GET | `/api/templates` | | `{summary: string, notes: string}` 노트 템플릿 (Markdown). `DATA_DIR/templates/<kind>.md`가 있으면 그걸 씀 |
-| POST | `/api/sessions/{id}/delete-original` | | `SessionSummary`. 받아쓰기·슬라이드 기록·녹음 파일 삭제 (노트는 남김). 한 번만 |
+| POST | `/api/sessions/{id}/delete-original` | | `SessionSummary`. 받아쓰기·슬라이드 기록·녹음 파일 삭제 (노트는 남김). 한 번만. 노트가 하나도 없으면 남는 것이 없으므로 수업 기록 전체를 지우고 `{"removed": true}` |
 | GET | `/api/sessions/{id}/download/{original\|summary\|notes}` | | `.txt` 첨부 파일 |
 | POST | `/api/segments/{id}/translate` | | `Segment` (text_ko 채워짐) |
 | GET | `/api/jobs/{id}` | | `Job` |

@@ -130,7 +130,11 @@ def folder_materials(cid: int):
 # --------------------------------------------------------------------------- sessions
 
 SESSION_COLS = ("s.id, s.course_id, c.name AS course_name, s.date, s.seq, s.language, s.source, s.status, "
-                "s.duration_s, s.started_at, s.dir, s.deck, s.deck_prefix, s.original_deleted")
+                "s.duration_s, s.started_at, s.dir, s.deck, s.deck_prefix, s.original_deleted, "
+                # what the session holds, for the session list
+                "(SELECT COUNT(*) FROM segments g WHERE g.session_id=s.id) AS segment_count, "
+                "EXISTS(SELECT 1 FROM ai_outputs o WHERE o.session_id=s.id AND o.kind='summary') AS has_summary, "
+                "EXISTS(SELECT 1 FROM ai_outputs o WHERE o.session_id=s.id AND o.kind='notes') AS has_notes")
 
 
 def _summary(sid: int) -> dict:
@@ -350,9 +354,10 @@ def elaborate(sid: int):
             ai.classify_lines(sid)
         for i, k in enumerate(kinds):
             n = steps - len(kinds) + i + 1
-            job["message"] = f"{ai.LABELS[k]} 만드는 중 ({n}/{steps})"
+            msg = f"{ai.LABELS[k]} 만드는 중 ({n}/{steps})"
+            job["message"] = msg
             job["progress"] = (n - 1) / steps
-            ai.run_task(sid, k)
+            ai.run_task(sid, k, progress=lambda part, msg=msg: job.update(message=f"{msg} · {part}"))
 
     return jobs.submit("elaborate", sid, work, heavy=False)
 

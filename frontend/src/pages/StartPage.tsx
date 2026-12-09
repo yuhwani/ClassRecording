@@ -6,6 +6,7 @@ import { ensureMicPermission, listMics, type CaptureSource } from "../audio/capt
 import { recorder } from "../audio/recorder";
 import { CoursePicker } from "../components/CoursePicker";
 import { preopenPopout } from "../components/Popout";
+import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
 import { useLoad, useRecorder } from "../hooks";
 
 export function StartPage() {
@@ -24,6 +25,8 @@ export function StartPage() {
     [course?.id, course?.materials_subdir]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const deckDrop = useDeckDrop((f) => { setDeckFile(f); setDeckFolderName(""); setErr(null); },
+    (name) => setErr(`${name}: PDF 또는 PPT 파일만 불러올 수 있습니다.`));
 
   useEffect(() => {
     if (source !== "mic") return;
@@ -137,10 +140,10 @@ export function StartPage() {
         )}
         <div className="field">
           <span>강의자료 불러오기 <small>(선택)</small></span>
-          <label className="drop">
-            <input type="file" accept=".pdf,.ppt,.pptx,.odp"
+          <label className={`drop${deckDrop.over ? " over" : ""}`} {...deckDrop.handlers}>
+            <input type="file" accept={DECK_ACCEPT}
               onChange={(e) => { setDeckFile(e.target.files?.[0] ?? null); setDeckFolderName(""); }} />
-            {deckFile ? `📄 ${deckFile.name}` : "PDF 또는 PPT 파일 선택"}
+            {deckFile ? `📄 ${deckFile.name}` : "PDF·PPT 파일을 여기로 끌어다 놓거나 눌러서 선택"}
           </label>
           {folderFiles && folderFiles.length > 0 && (
             <select value={deckFolderName} onChange={(e) => { setDeckFolderName(e.target.value); setDeckFile(null); }}>

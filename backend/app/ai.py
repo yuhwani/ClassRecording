@@ -6,6 +6,7 @@ Every task for one session shares the same prefix, so the 2nd+ calls read it fro
 import base64
 import datetime as dt
 import logging
+import re
 from pathlib import Path
 
 import anthropic
@@ -194,7 +195,7 @@ def _save(session_id: int, d: Path, kind: str, model: str, text: str, inp: int, 
                                          dt.datetime.now().isoformat(timespec="seconds")))
 
 
-def run_task(session_id: int, kind: str):
+def run_task(session_id: int, kind: str, progress=None):
     s = storage.session_row(session_id)
     d = Path(s["dir"])
     model = settings_store.load()["models"][kind]
@@ -205,9 +206,65 @@ def run_task(session_id: int, kind: str):
             raise AIError(f"남은 문장이 없습니다: {len(lines)}문장이 모두 숨김 처리되었습니다 (다른 목소리·수업과 무관). "
                           "원본 탭의 '숨긴 문장 보기'에서 필요한 문장을 되살린 뒤 다시 누르세요.")
         raise AIError("받아쓴 내용이 없습니다.")
-    # Same prefix (materials + transcript) for both tasks: the second call reads it from the prompt cache.
-    text, msg = _call(model, _context(s, transcript, d) + [{"type": "text", "text": task_prompt(kind)}])
-    _save(session_id, d, kind, model, text, msg.usage.input_tokens, msg.usage.output_tokens, _cost(model, msg.usage))
+    # Same prefix (materials + transcript) for every call: later calls read it from the prompt cache.
+    ctx = _context(s, transcript, d)
+    parts = _note_parts(lines) if kind == "notes" else [(0, None)]
+    texts, inp, out, cost = [], 0, 0, 0.0
+    for i, (a, b) in enumerate(parts):
+        if progress and len(parts) > 1:
+            progress(f"구간 {i + 1}/{len(parts)}")
+        prompt = task_prompt(kind)
+        if len(parts) > 1:
+            prompt += "\n\n" + _part_prompt(i, len(parts), a, b, "\n\n".join(texts))
+        text, msg = _call(model, ctx + [{"type": "text", "text": prompt}])
+        texts.append(text)
+        inp, out, cost = inp + msg.usage.input_tokens, out + msg.usage.output_tokens, cost + _cost(model, msg.usage)
+    _save(session_id, d, kind, model, "\n\n".join(texts), inp, out, cost)
+
+
+# A long lecture's 정리 노트 would not fit in one response (10 min of lecture ≈ 7-12k output tokens),
+# so lectures longer than SPLIT_OVER_MS are written in parts of about PART_MS, cut where the slide changes.
+PART_MS = 30 * 60_000
+SPLIT_OVER_MS = 40 * 60_000
+
+
+def _note_parts(lines: list[dict]) -> list[tuple[int, int | None]]:
+    """[(start_ms, end_ms or None)] of the transcript parts to write separately."""
+    vis = [x for x in lines if not x.get("excluded")]
+    if not vis or vis[-1]["end_ms"] < SPLIT_OVER_MS:
+        return [(0, None)]
+    total = vis[-1]["end_ms"]
+    n = max(2, round(total / PART_MS))
+    slide_starts = [x["start_ms"] for i, x in enumerate(vis) if i and x.get("slide") != vis[i - 1].get("slide")]
+    cuts: list[int] = []
+    for k in range(1, n):
+        t = total * k / n
+        near = [ms for ms in slide_starts if abs(ms - t) <= 5 * 60_000]
+        c = min(near or [x["start_ms"] for x in vis], key=lambda ms: abs(ms - t))
+        if (not cuts or c > cuts[-1]) and c > 0:
+            cuts.append(c)
+    bounds: list = [0, *cuts, None]
+    return list(zip(bounds[:-1], bounds[1:]))
+
+
+def _part_prompt(i: int, n: int, a: int, b: int | None, written: str) -> str:
+    rng = f"[{storage.fmt_ts(a)}]부터 " + (f"[{storage.fmt_ts(b)}] 전까지" if b is not None else "끝까지")
+    done = re.findall(r"^## (\d+)\. (.+)$", written, flags=re.M)
+    lines = [f"녹취록이 길어서 정리 노트를 {n}번에 나눠 씁니다. 이번은 {i + 1}/{n}번째로, 녹취록의 {rng}만 정리합니다.",
+             "이 구간에서 다룬 주제는 처음부터 끝까지 빠짐없이 씁니다. 언어가 바뀐 부분(영어 설명 등)도 수업 내용이면 포함합니다.",
+             "다른 구간은 흐름을 이해하는 데만 참고하고, 그 내용은 쓰지 않습니다.",
+             "여기서 쓴 결과는 다른 구간의 결과와 이어 붙여 하나의 노트가 됩니다."]
+    if i == 0:
+        lines.append("템플릿 맨 위의 제목 줄(`# 정리 노트 · …`)부터 씁니다.")
+    else:
+        lines.append(f"제목 줄 없이 `## {len(done) + 1}. …` 주제부터 시작합니다.")
+        lines.append("앞 구간에서 이미 쓴 주제입니다. 같은 설명을 반복하지 말고, 이어지는 설명이면 이어서 씁니다:\n"
+                     + "\n".join(f"- {num}. {title}" for num, title in done))
+    if i == n - 1:
+        lines.append("마지막 구간이므로 맨 끝에 `## 수업에서 다루지 않은 슬라이드` 절을 녹취록 전체를 기준으로 씁니다.")
+    else:
+        lines.append("`## 수업에서 다루지 않은 슬라이드` 절은 쓰지 않습니다 (마지막 구간에서 씁니다).")
+    return "<이번 구간>\n" + "\n".join(lines) + "\n</이번 구간>"
 
 
 CLASSIFY_PROMPT = """아래는 강의 녹취록입니다. 각 줄은 `#번호 [시각] (화자) 내용`입니다.

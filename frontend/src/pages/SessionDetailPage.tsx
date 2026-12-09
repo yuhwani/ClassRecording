@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmtTime } from "../api/client";
 import { AI_LABELS, SOURCE_LABELS, STATUS_LABELS, type AiKind, type SessionDetail } from "../api/types";
-import { Transcript } from "../components/Transcript";
+import { NoteDoc } from "../components/NoteDoc";
+import { TranscriptDoc } from "../components/TranscriptDoc";
 import { useLoad } from "../hooks";
 
 type Tab = "original" | AiKind;
@@ -24,7 +25,8 @@ export function SessionDetailPage() {
   const { data: settings } = useLoad(api.settings, []);
   const { data: templates } = useLoad(api.templates, []);
   const [showHidden, setShowHidden] = useState(false);
-  const [tab, setTab] = useState<Tab>("original");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => (TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") as Tab : "original"));
   const [err, setErr] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
 
@@ -144,7 +146,7 @@ export function SessionDetailPage() {
                   </label>
                 </div>
               )}
-              <Transcript segments={s.segments} bookmarks={s.bookmarks} onSeek={s.audio_available ? seek : undefined}
+              <TranscriptDoc segments={s.segments} bookmarks={s.bookmarks} onSeek={s.audio_available ? seek : undefined}
                 showHidden={showHidden} editable={!transcribing}
                 onSegmentUpdate={(seg) => setData({ ...s, segments: s.segments.map((x) => (x.id === seg.id ? seg : x)) })} />
             </>
@@ -154,12 +156,10 @@ export function SessionDetailPage() {
 
       {tab !== "original" && (
         s.outputs[tab] ? (
-          <article className="markdown">
+          <NoteDoc markdown={s.outputs[tab]?.markdown ?? ""} meta={
             <div className="muted small">
               {s.outputs[tab]?.model} · {s.outputs[tab]?.created_at} · ${s.outputs[tab]?.cost_usd.toFixed(3)}
-            </div>
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{s.outputs[tab]?.markdown ?? ""}</ReactMarkdown>
-          </article>
+            </div>} />
         ) : (
           <article className="markdown template">
             <div className="muted small">

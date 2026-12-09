@@ -51,36 +51,8 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
       {visible.map((s, i) => (
         <Fragment key={s.id}>
         {s.slide && s.slide !== visible[i - 1]?.slide && <div className="slide-head">[ {s.slide} ]</div>}
-        <div className={`seg${starred(s) ? " starred" : ""}${s.excluded ? " hidden-seg" : ""}`}>
-          <button className="ts" onClick={() => onSeek?.(s.start_ms)} disabled={!onSeek} title={onSeek ? "이 시점부터 재생" : undefined}>
-            {fmtTime(s.start_ms)}
-          </button>
-          <span className={`lang lang-${s.lang}`}>{s.lang.toUpperCase()}</span>
-          <div className="seg-body">
-            {(s.excluded || s.speaker === "other") && (
-              <div className="seg-tags">
-                {s.speaker === "other" && <span className="tag">다른 목소리</span>}
-                {s.excluded && <span className="tag warn">숨김 · {HIDDEN_LABELS[s.excluded]}</span>}
-                {s.excluded_note && <span className="muted small">{s.excluded_note}</span>}
-              </div>
-            )}
-            <div className="seg-text">{s.text}</div>
-            {s.text_ko && <div className="seg-ko">{s.text_ko}</div>}
-          </div>
-          <div className="seg-actions">
-            {s.lang !== "ko" && !s.text_ko && !s.excluded && (
-              <button className="btn tiny ghost" onClick={() => run(s, () => api.translateSegment(s.id))} disabled={busy === s.id}>
-                {busy === s.id ? "번역 중…" : "번역"}
-              </button>
-            )}
-            {editable && s.source === "refined" && (
-              s.excluded
-                ? <button className="btn tiny" onClick={() => run(s, () => api.hideSegment(s.id, false))} disabled={busy === s.id}>되살리기</button>
-                : <button className="btn tiny ghost hide-btn" onClick={() => run(s, () => api.hideSegment(s.id, true))} disabled={busy === s.id}
-                    title="원본과 노트에서 이 문장을 뺍니다">숨기기</button>
-            )}
-          </div>
-        </div>
+        <SegRow s={s} starred={starred(s)} busy={busy === s.id} editable={editable} onSeek={onSeek}
+          onRun={(fn) => run(s, fn)} />
         </Fragment>
       ))}
       {partial && currentSlide && currentSlide !== visible[visible.length - 1]?.slide && (
@@ -99,4 +71,57 @@ export function Transcript({ segments, partial, bookmarks = [], autoScroll, onSe
       )}
     </div>
   );
+}
+
+export interface SegRowProps {
+  s: Segment;
+  starred: boolean;
+  busy: boolean;
+  editable: boolean;
+  onSeek?: (ms: number) => void;
+  onRun: (fn: () => Promise<Segment>) => void;
+  highlight?: string;
+}
+
+/** One transcript line: time (click to play), language, text, tags, translate / hide buttons. */
+export function SegRow({ s, starred, busy, editable, onSeek, onRun, highlight }: SegRowProps) {
+  return (
+    <div className={`seg${starred ? " starred" : ""}${s.excluded ? " hidden-seg" : ""}`}>
+      <button className="ts" onClick={() => onSeek?.(s.start_ms)} disabled={!onSeek} title={onSeek ? "이 시점부터 재생" : undefined}>
+        {fmtTime(s.start_ms)}
+      </button>
+      <span className={`lang lang-${s.lang}`}>{s.lang.toUpperCase()}</span>
+      <div className="seg-body">
+        {(s.excluded || s.speaker === "other") && (
+          <div className="seg-tags">
+            {s.speaker === "other" && <span className="tag">다른 목소리</span>}
+            {s.excluded && <span className="tag warn">숨김 · {HIDDEN_LABELS[s.excluded]}</span>}
+            {s.excluded_note && <span className="muted small">{s.excluded_note}</span>}
+          </div>
+        )}
+        <div className="seg-text">{highlight ? <Highlight text={s.text} q={highlight} /> : s.text}</div>
+        {s.text_ko && <div className="seg-ko">{s.text_ko}</div>}
+      </div>
+      <div className="seg-actions">
+        {s.lang !== "ko" && !s.text_ko && !s.excluded && (
+          <button className="btn tiny ghost" onClick={() => onRun(() => api.translateSegment(s.id))} disabled={busy}>
+            {busy ? "번역 중…" : "번역"}
+          </button>
+        )}
+        {editable && s.source === "refined" && (
+          s.excluded
+            ? <button className="btn tiny" onClick={() => onRun(() => api.hideSegment(s.id, false))} disabled={busy}>되살리기</button>
+            : <button className="btn tiny ghost hide-btn" onClick={() => onRun(() => api.hideSegment(s.id, true))} disabled={busy}
+                title="원본과 노트에서 이 문장을 뺍니다">숨기기</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** text with every (case-insensitive) occurrence of q marked */
+export function Highlight({ text, q }: { text: string; q: string }) {
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${esc})`, "gi"));
+  return <>{parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}</>;
 }
