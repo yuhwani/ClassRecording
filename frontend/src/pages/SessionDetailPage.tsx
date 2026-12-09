@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, fmtTime } from "../api/client";
 import { AI_LABELS, SOURCE_LABELS, STATUS_LABELS, type AiKind, type SessionDetail } from "../api/types";
 import { Transcript } from "../components/Transcript";
@@ -19,6 +19,7 @@ const working = (d: SessionDetail) =>
 
 export function SessionDetailPage() {
   const id = Number(useParams().id);
+  const nav = useNavigate();
   const { data: s, reload, setData } = useLoad(() => api.session(id), [id], working, 3000);
   const { data: settings } = useLoad(api.settings, []);
   const { data: templates } = useLoad(api.templates, []);
@@ -51,12 +52,14 @@ export function SessionDetailPage() {
   };
 
   const deleteOriginal = async () => {
-    const warn = s.elaborated ? "" : "\n아직 구체화하지 않았습니다. 삭제하면 요약·정리를 만들 수 없습니다.";
+    const warn = s.elaborated ? ""
+      : "\n아직 구체화하지 않았습니다. 요약·정리가 없어 남는 내용이 없으므로 이 수업 기록도 함께 지워집니다.";
     if (!confirm(`원본(받아쓰기와 녹음 파일)을 삭제할까요? 되돌릴 수 없습니다.${warn}`)) return;
     setErr(null);
     try {
-      await api.deleteOriginal(id);
-      reload();
+      const r = await api.deleteOriginal(id);
+      if ("removed" in r) nav("/sessions", { replace: true });
+      else reload();
     } catch (e) {
       setErr((e as Error).message);
     }

@@ -5,6 +5,7 @@ import type { Course, Lang } from "../api/types";
 import { ensureMicPermission, listMics, type CaptureSource } from "../audio/capture";
 import { recorder } from "../audio/recorder";
 import { CoursePicker } from "../components/CoursePicker";
+import { preopenPopout } from "../components/Popout";
 import { useLoad, useRecorder } from "../hooks";
 
 export function StartPage() {
@@ -38,6 +39,9 @@ export function StartPage() {
     if (!course) return;
     setBusy(true);
     setErr(null);
+    // The recording screen always opens in its own window. Open it now, inside the click, or the
+    // browser blocks it. For tab sharing the share picker comes first (the popup would cover it).
+    let popup = source === "mic" ? preopenPopout() : null;
     try {
       // Session first, then capture inside this click (needed for tab sharing permission).
       const s = await api.createSession({ course_id: course.id, date, language: lang, source });
@@ -55,8 +59,10 @@ export function StartPage() {
         alert(`강의자료를 불러오지 못했습니다: ${(e as Error).message}
 녹음 화면에서 다시 불러올 수 있습니다.`);
       }
-      nav(`/live/${s.id}`);
+      if (source === "tab") popup = preopenPopout();
+      nav(`/live/${s.id}`, { state: { popout: !!popup } });
     } catch (e) {
+      popup?.close();
       const msg = (e as Error).message;
       setErr(msg.includes("Permission") || msg.includes("NotAllowed") ? "권한이 거부되었거나 공유를 취소했습니다." : msg);
     } finally {

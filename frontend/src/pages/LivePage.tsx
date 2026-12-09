@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, fmtTime, slideLabel } from "../api/client";
 import type { Bookmark, SessionDetail, Settings } from "../api/types";
 import type { CaptureSource } from "../audio/capture";
@@ -27,7 +27,13 @@ export function LivePage() {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [page, setPage] = useState(1);
   const [showTranscript, setShowTranscript] = useState(true);
-  const [popout, setPopout] = useState(false);
+  // opened from 실시간 녹음 시작: the start click already opened the popup window
+  const loc = useLocation();
+  const [popout, setPopout] = useState<boolean>(!!(loc.state as { popout?: boolean } | null)?.popout);
+  // forget it, so reloading this page doesn't try to open a popup without a click (it would be blocked)
+  useEffect(() => {
+    if (loc.state) nav(loc.pathname, { replace: true, state: null });
+  }, [loc, nav]);
   const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const mine = rec.sessionId === id;
