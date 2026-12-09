@@ -513,3 +513,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .new-rec > h2:first-child, .card > h2:first-child { margin-top: 0; }
 .list-group-title { font-size: 15px; font-weight: 650; color: var(--text); letter-spacing: -0.01em; margin: 0 0 12px; }
 .list-group-title .muted { font-weight: 500; margin-left: 4px; }
+
+/* ------------------------------------------------------------------ background colour */
+:root { --bg: #f1f0fa; }
+body, body.popout-body {
+  background:
+    radial-gradient(1100px 620px at 12% -8%, rgba(129, 140, 248, 0.32), transparent 62%),
+    radial-gradient(900px 560px at 100% 0%, rgba(244, 114, 182, 0.2), transparent 60%),
+    radial-gradient(1000px 700px at 60% 110%, rgba(56, 189, 248, 0.18), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+:root { background: transparent; }
+.sidebar { background: rgba(255, 255, 255, 0.55); backdrop-filter: blur(14px); border-right-color: rgba(120, 120, 160, 0.16); }
+.sidebar a:hover { background: rgba(255, 255, 255, 0.7); }
+.page.live, .live.popout { background: transparent; }
+.result-table th, .dl-table tr.dl-group td { background: #f8f8fc; }
