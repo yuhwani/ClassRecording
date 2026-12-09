@@ -4,6 +4,7 @@ import { api, fmtTime, slideLabel } from "../api/client";
 import type { Bookmark, SessionDetail, Settings } from "../api/types";
 import type { CaptureSource } from "../audio/capture";
 import { recorder, type RecorderState } from "../audio/recorder";
+import { BackButton } from "../components/BackButton";
 import { LevelMeter } from "../components/LevelMeter";
 import { PdfViewer } from "../components/PdfViewer";
 import { Popout } from "../components/Popout";
@@ -64,6 +65,7 @@ export function LivePage() {
   if (session.status !== "recording" && !mine) {
     return (
       <div className="page">
+        <BackButton />
         <h1>{session.course_name} · {session.date}</h1>
         <div className="card">
           <p>이 수업은 녹음이 끝났습니다.</p>

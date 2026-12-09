@@ -1,5 +1,6 @@
 """Session folders, transcript files and audio conversion (ffmpeg)."""
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -118,3 +119,27 @@ def load_wav(wav: Path) -> np.ndarray:
 def session_row(session_id: int) -> dict | None:
     return db.one("""SELECT s.*, c.name AS course_name, c.glossary AS glossary
                      FROM sessions s JOIN courses c ON c.id = s.course_id WHERE s.id = ?""", (session_id,))
+
+
+# Sessions with nothing in them: the original was deleted before any notes were made, or the
+# recording ended without a single transcribed line. They are removed rather than listed.
+EMPTY_SESSIONS_SQL = (
+    "SELECT id FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM ai_outputs o WHERE o.session_id=s.id) AND ("
+    "s.original_deleted=1 OR (s.status='done' AND NOT EXISTS (SELECT 1 FROM segments g WHERE g.session_id=s.id)))")
+
+
+def drop_session(sid: int):
+    """Remove a session completely: its rows and its folder (and the course folder if that is now empty)."""
+    s = db.one("SELECT dir FROM sessions WHERE id=?", (sid,))
+    if not s:
+        return
+    with db.tx() as c:
+        for t in ("segments", "slide_marks", "bookmarks", "ai_outputs"):
+            c.execute(f"DELETE FROM {t} WHERE session_id=?", (sid,))
+        c.execute("DELETE FROM sessions WHERE id=?", (sid,))
+    d = Path(s["dir"])
+    shutil.rmtree(d, ignore_errors=True)
+    try:
+        d.parent.rmdir()  # only succeeds when no other session of the course is left in it
+    except OSError:
+        pass

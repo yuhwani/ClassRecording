@@ -108,6 +108,8 @@ def queue_refine(session_id: int) -> dict:
         wav.unlink(missing_ok=True)
         storage.pcm_path(d).unlink(missing_ok=True)
         db.execute("UPDATE sessions SET status='done', duration_s=? WHERE id=?", (duration, session_id))
+        if not segs and not db.one("SELECT 1 FROM segments WHERE session_id=?", (session_id,)):
+            storage.drop_session(session_id)  # nothing was said: keep no empty record
 
     return submit("transcribe", session_id, work)
 

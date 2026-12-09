@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmtTime } from "../api/client";
 import { AI_LABELS, SOURCE_LABELS, STATUS_LABELS, type AiKind, type SessionDetail } from "../api/types";
+import { BackButton } from "../components/BackButton";
 import { NoteDoc } from "../components/NoteDoc";
 import { TranscriptDoc } from "../components/TranscriptDoc";
 import { useLoad } from "../hooks";
@@ -21,7 +22,7 @@ const working = (d: SessionDetail) =>
 export function SessionDetailPage() {
   const id = Number(useParams().id);
   const nav = useNavigate();
-  const { data: s, reload, setData } = useLoad(() => api.session(id), [id], working, 3000);
+  const { data: s, error: loadErr, reload, setData } = useLoad(() => api.session(id), [id], working, 3000);
   const { data: settings } = useLoad(api.settings, []);
   const { data: templates } = useLoad(api.templates, []);
   const [showHidden, setShowHidden] = useState(false);
@@ -30,7 +31,15 @@ export function SessionDetailPage() {
   const [err, setErr] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
 
-  if (!s) return <div className="page">불러오는 중…</div>;
+  if (loadErr?.includes("수업이 없습니다")) {
+    return (
+      <div className="page">
+        <BackButton />
+        <div className="card empty">이 수업 기록이 없습니다. 받아쓴 말이 하나도 없거나 원본을 지워서 남은 내용이 없으면 기록을 자동으로 지웁니다.</div>
+      </div>
+    );
+  }
+  if (!s) return <div className="page">{loadErr ? <div className="banner error">{loadErr}</div> : "불러오는 중…"}</div>;
   const job = s.job && s.job.status !== "done" ? s.job : null;
   const jobRunning = !!job && job.status !== "error";
   const transcribing = ["recording", "recorded", "transcribing"].includes(s.status);
@@ -75,6 +84,7 @@ export function SessionDetailPage() {
 
   return (
     <div className="page">
+      <BackButton />
       <div className="page-head">
         <div>
           <h1>{s.course_name} · {s.date}{s.seq > 1 ? ` (${s.seq})` : ""}</h1>

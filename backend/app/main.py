@@ -34,26 +34,10 @@ def _startup():
     from .config import STT_LIVE_MODEL
     threading.Thread(target=stt.Engine.get, args=(STT_LIVE_MODEL,), daemon=True).start()
     jobs.resume_pending()
-    # sessions whose original was deleted before any notes were made hold nothing: drop them
-    for r in db.query("SELECT id FROM sessions WHERE original_deleted=1 AND id NOT IN (SELECT session_id FROM ai_outputs)"):
-        _drop_session(r["id"])
+    # sessions that hold nothing (no transcript, no notes) are removed
+    for r in db.query(storage.EMPTY_SESSIONS_SQL):
+        storage.drop_session(r["id"])
 
-
-def _drop_session(sid: int):
-    """Remove a session completely: its rows and its folder (and the course folder if that is now empty)."""
-    s = db.one("SELECT dir FROM sessions WHERE id=?", (sid,))
-    if not s:
-        return
-    with db.tx() as c:
-        for t in ("segments", "slide_marks", "bookmarks", "ai_outputs"):
-            c.execute(f"DELETE FROM {t} WHERE session_id=?", (sid,))
-        c.execute("DELETE FROM sessions WHERE id=?", (sid,))
-    d = Path(s["dir"])
-    shutil.rmtree(d, ignore_errors=True)
-    try:
-        d.parent.rmdir()  # only succeeds when no other session of the course is left in it
-    except OSError:
-        pass
 
 
 # --------------------------------------------------------------------------- courses
@@ -375,7 +359,7 @@ def delete_original(sid: int):
     if j and j["status"] in ("queued", "running"):
         raise HTTPException(409, "진행 중인 작업이 끝난 뒤에 삭제하세요")
     if not db.one("SELECT 1 FROM ai_outputs WHERE session_id=?", (sid,)):
-        _drop_session(sid)
+        storage.drop_session(sid)
         return {"removed": True}
     d = Path(s["dir"])
     with db.tx() as c:
