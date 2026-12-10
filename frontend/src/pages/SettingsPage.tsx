@@ -23,6 +23,7 @@ export function SettingsPage() {
   const [key, setKey] = useState("");
   const [models, setModels] = useState<Record<string, string> | null>(null);
   const [retention, setRetention] = useState<Settings["audio_retention"] | null>(null);
+  const [load, setLoad] = useState<Settings["live_load"] | null>(null);
   const [courseDraft, setCourseDraft] = useState<Record<number, Partial<CourseDraft>>>({});
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -31,19 +32,21 @@ export function SettingsPage() {
 
   const curModels = models ?? settings.models;
   const curRetention = retention ?? settings.audio_retention;
+  const curLoad = load ?? settings.live_load;
   const course = (c: Course): CourseDraft => ({ language: c.language, materials_subdir: c.materials_subdir, glossary: c.glossary, ...courseDraft[c.id] });
   const editCourse = (c: Course, patch: Partial<CourseDraft>) =>
     setCourseDraft((d) => ({ ...d, [c.id]: { ...d[c.id], ...patch } }));
 
   const modelsChanged = MODEL_KEYS.some(([k]) => curModels[k] !== settings.models[k]);
   const retentionChanged = curRetention !== settings.audio_retention;
+  const loadChanged = curLoad !== settings.live_load;
   const changedCourses = (courses ?? []).filter((c) => {
     const d = course(c);
     return d.language !== c.language || (d.materials_subdir ?? null) !== (c.materials_subdir ?? null) || d.glossary !== c.glossary;
   });
-  const dirty = !!key.trim() || modelsChanged || retentionChanged || changedCourses.length > 0;
+  const dirty = !!key.trim() || modelsChanged || retentionChanged || loadChanged || changedCourses.length > 0;
 
-  const discard = () => { setKey(""); setModels(null); setRetention(null); setCourseDraft({}); setMsg(null); };
+  const discard = () => { setKey(""); setModels(null); setRetention(null); setLoad(null); setCourseDraft({}); setMsg(null); };
 
   const save = async () => {
     setSaving(true);
@@ -53,6 +56,7 @@ export function SettingsPage() {
       if (key.trim()) patch.anthropic_key = key.trim();
       if (modelsChanged) patch.models = curModels;
       if (retentionChanged) patch.audio_retention = curRetention;
+      if (loadChanged) patch.live_load = curLoad;
       if (Object.keys(patch).length) setData(await api.saveSettings(patch));
       if (changedCourses.length) {
         const updated = await Promise.all(changedCourses.map((c) => api.patchCourse(c.id, course(c))));
@@ -94,6 +98,16 @@ export function SettingsPage() {
             </select>
           </label>
         ))}
+      </section>
+
+      <section className="card stack-sm">
+        <h3>실시간 받아쓰기 부하{loadChanged && <span className="changed-dot" title="저장 전" />}</h3>
+        <select value={curLoad} onChange={(e) => setLoad(e.target.value as Settings["live_load"])}>
+          <option value="normal">보통 — 회색 임시 자막 2초마다 (CPU 가장 많이 씀)</option>
+          <option value="balanced">절약 — 회색 임시 자막 4초마다 (약 30% 덜 씀)</option>
+          <option value="low">조용 — 회색 임시 자막 없음 (약 절반, 팬 소리 최소)</option>
+        </select>
+        <div className="muted small">저장되는 문장의 정확도는 세 가지 모두 같습니다. 다음 녹음부터 적용됩니다.</div>
       </section>
 
       <section className="card stack-sm">

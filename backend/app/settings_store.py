@@ -13,6 +13,7 @@ AI_KINDS = ["summary", "notes"]
 DEFAULTS = {
     "models": {k: DEFAULT_MODEL for k in AI_KINDS + ["live_translate"]},
     "audio_retention": "delete_after_refine",
+    "live_load": "balanced",
 }
 
 
@@ -28,8 +29,9 @@ def save(patch: dict) -> dict:
     cur = load()
     if "models" in patch:
         cur["models"].update(patch["models"])
-    if "audio_retention" in patch:
-        cur["audio_retention"] = patch["audio_retention"]
+    for k in ("audio_retention", "live_load"):
+        if k in patch:
+            cur[k] = patch[k]
     with _lock:
         _SETTINGS.write_text(json.dumps(cur, ensure_ascii=False, indent=1), encoding="utf-8")
     return cur

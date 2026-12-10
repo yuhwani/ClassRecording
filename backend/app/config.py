@@ -26,6 +26,8 @@ STT_LIVE_FINAL_BEAM = int(os.environ.get("STT_LIVE_FINAL_BEAM", "2"))
 # Review pass: ~25 s behind the finished sentences, the same audio is transcribed again the way the
 # final transcript is (longer window, beam 5) and replaces those lines.
 STT_LIVE_REVIEW = os.environ.get("STT_LIVE_REVIEW", "1") == "1"
+# Grey in-progress text: seconds between re-decodes of the sentence being spoken (0 = none).
+STT_LIVE_PARTIAL_EVERY = float(os.environ.get("STT_LIVE_PARTIAL_EVERY", "2.0"))
 STT_LIVE_REVIEW_WINDOW_MS = int(os.environ.get("STT_LIVE_REVIEW_WINDOW_MS", "25000"))
 STT_REFINE_MODEL = os.environ.get("STT_REFINE_MODEL", "large-v3-turbo")
 STT_DEVICE = os.environ.get("STT_DEVICE", "cpu")

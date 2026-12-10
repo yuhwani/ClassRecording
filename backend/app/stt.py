@@ -220,14 +220,17 @@ class LiveTranscriber:
 
     FINAL_SILENCE = 0.6
     MAX_SEGMENT = 10.0
-    PARTIAL_EVERY = 2.0
+    PARTIAL_EVERY = config.STT_LIVE_PARTIAL_EVERY
     CHECK_EVERY = 0.5
 
     def __init__(self, primary: str, emit: Callable[[LiveEvent], None], prompt: str = "",
-                 start_sample: int = 0, on_done: Callable[[], None] | None = None):
+                 start_sample: int = 0, on_done: Callable[[], None] | None = None,
+                 partial_every: float | None = None, final_beam: int | None = None):
         self.engine = Engine.get(config.STT_LIVE_MODEL)              # partials
         self.final_engine = Engine.get(config.STT_LIVE_FINAL_MODEL)  # finished sentences (saved)
-        self.final_beam = config.STT_LIVE_FINAL_BEAM
+        self.final_beam = final_beam or config.STT_LIVE_FINAL_BEAM
+        if partial_every is not None:
+            self.PARTIAL_EVERY = partial_every
         self.lang = LangTracker(primary)
         self.emit = emit
         self.on_done = on_done
@@ -306,8 +309,8 @@ class LiveTranscriber:
             cut = self._best_cut(spans)
             self._finalize(first_s, cut)
             self._drop(cut)
-        elif (speech_len >= 1.0 and time.monotonic() - self.last_partial >= self.PARTIAL_EVERY
-              and self.q.qsize() < 3):
+        elif (self.PARTIAL_EVERY > 0 and speech_len >= 1.0
+              and time.monotonic() - self.last_partial >= self.PARTIAL_EVERY and self.q.qsize() < 3):
             self.last_partial = time.monotonic()
             audio = self.buf[first_s:]
             text = self.engine.transcribe(audio, self.lang.current, beam_size=1, prompt=self.prompt)

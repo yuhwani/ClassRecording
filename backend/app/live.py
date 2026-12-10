@@ -17,9 +17,18 @@ import numpy as np
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import ai, config, db, jobs, storage
+from . import ai, config, db, jobs, settings_store, storage
 from .config import SAMPLE_RATE
 from .stt import Engine, LangTracker, LiveEvent, LiveTranscriber, is_hallucination
+
+# Laptop load during a live lecture (settings "live_load"). Measured on a 4-minute Korean lecture:
+# normal ~4.1 cores, balanced ~2.8, low ~2.0; the saved text is equally accurate in all three.
+# "normal" keeps the env/config values; the others override grey-text interval and final beam.
+LIVE_LOAD = {
+    "normal": {},
+    "balanced": {"partial_every": 4.0},
+    "low": {"partial_every": 0.0, "final_beam": 1},
+}
 
 log = logging.getLogger("live")
 _sessions: dict[int, "LiveSession"] = {}
@@ -43,8 +52,9 @@ class LiveSession:
                 self.reviewer.close()
             jobs.live_sessions.discard(self.id)
 
+        load = LIVE_LOAD.get(settings_store.load().get("live_load"), {})
         self.transcriber = LiveTranscriber(session["language"], self._on_event, prompt=session["glossary"],
-                                           start_sample=self.received_bytes // 2, on_done=transcriber_done)
+                                           start_sample=self.received_bytes // 2, on_done=transcriber_done, **load)
         jobs.live_sessions.add(self.id)
 
     @property

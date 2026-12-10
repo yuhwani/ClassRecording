@@ -554,6 +554,7 @@ def get_job(job_id: str):
 class SettingsIn(BaseModel):
     models: dict[str, str] | None = None
     audio_retention: Literal["delete_after_refine", "keep", "none"] | None = None
+    live_load: Literal["normal", "balanced", "low"] | None = None
     anthropic_key: str | None = None
 
 

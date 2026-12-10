@@ -105,6 +105,7 @@ export interface Settings {
   anthropic_key_set: boolean;
   models: Record<string, string>;
   audio_retention: "delete_after_refine" | "keep" | "none";
+  live_load: "normal" | "balanced" | "low";
   data_dir: string;
   materials_dir: string | null;
 }
