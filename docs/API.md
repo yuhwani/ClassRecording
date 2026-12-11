@@ -52,6 +52,8 @@ interface Settings {
   anthropic_key_set: boolean;
   models: Record<AiKind | "live_translate", string>;   // 기본값 "claude-opus-5-5"
   audio_retention: "delete_after_refine" | "keep" | "none";
+  live_load: "normal" | "balanced" | "low";   // CPU에서만 적용 (회색 자막 2초 / 4초 / 없음+beam 1)
+  stt_device: "cpu" | "cuda";                 // 읽기 전용. GPU면 live_load 무시, 정확도 우선 설정
   data_dir: string; materials_dir: string | null;
 }
 ```

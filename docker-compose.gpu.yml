@@ -1,0 +1,15 @@
+# NVIDIA GPU (e.g. a desktop with an RTX card): docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# scripts/start-classrecording.ps1 adds this file by itself when nvidia-smi is found.
+# The app notices the GPU at startup (STT_DEVICE=auto) and switches to the accurate live settings.
+services:
+  app:
+    build:
+      args:
+        GPU: "1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

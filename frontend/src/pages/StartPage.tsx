@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, fmtTime, today } from "../api/client";
 import type { Course, Lang, SessionSummary } from "../api/types";
-import { ensureMicPermission, listMics, type CaptureSource } from "../audio/capture";
+import { canShareTab, ensureMicPermission, listMics, micBlockedReason, type CaptureSource } from "../audio/capture";
 import { recorder } from "../audio/recorder";
 import { preopenPopout } from "../components/Popout";
 import { DECK_ACCEPT, useDeckDrop } from "../deckDrop";
@@ -250,6 +250,8 @@ function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean 
 
   useEffect(() => {
     if (source !== "mic") return;
+    const blocked = micBlockedReason();
+    if (blocked) { setErr(blocked); return; }
     ensureMicPermission().then(listMics).then(setMics).catch(() => setErr("마이크 권한을 허용해야 녹음할 수 있습니다."));
   }, [source]);
 
@@ -316,10 +318,12 @@ function NewRecording({ folder, disabled }: { folder: Course; disabled: boolean 
             <strong><Icon name="mic" /> 마이크</strong>
             <small>강의실 대면 수업</small>
           </button>
-          <button className={`choice-item${source === "tab" ? " on" : ""}`} onClick={() => setSource("tab")}>
-            <strong><Icon name="speaker" /> 노트북 소리 (탭 공유)</strong>
-            <small>노트북에서 틀어놓은 온라인 강의</small>
-          </button>
+          {canShareTab && (
+            <button className={`choice-item${source === "tab" ? " on" : ""}`} onClick={() => setSource("tab")}>
+              <strong><Icon name="speaker" /> 노트북 소리 (탭 공유)</strong>
+              <small>노트북에서 틀어놓은 온라인 강의</small>
+            </button>
+          )}
         </div>
       </div>
       {source === "mic" && mics.length > 0 && (

@@ -52,7 +52,8 @@ class LiveSession:
                 self.reviewer.close()
             jobs.live_sessions.discard(self.id)
 
-        load = LIVE_LOAD.get(settings_store.load().get("live_load"), {})
+        # The load setting is about a laptop's fans; on a GPU the accurate config values always apply.
+        load = {} if config.GPU else LIVE_LOAD.get(settings_store.load().get("live_load"), {})
         self.transcriber = LiveTranscriber(session["language"], self._on_event, prompt=session["glossary"],
                                            start_sample=self.received_bytes // 2, on_done=transcriber_done, **load)
         jobs.live_sessions.add(self.id)

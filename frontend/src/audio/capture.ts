@@ -11,6 +11,15 @@ export interface CaptureHandlers {
   onEnded(reason: string): void; // track ended (device unplugged, tab sharing stopped)
 }
 
+/** Why the microphone can't be used here (browsers allow it only on https pages and localhost). */
+export function micBlockedReason(): string | null {
+  if (window.isSecureContext && navigator.mediaDevices) return null;
+  return "이 주소(http)에서는 브라우저가 마이크를 막습니다. https 주소로 접속하세요 (다른 기기에서는 Tailscale의 https://….ts.net 주소).";
+}
+
+/** Tab / screen audio sharing exists only in desktop browsers (not on phones or tablets). */
+export const canShareTab = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
+
 export async function listMics(): Promise<MediaDeviceInfo[]> {
   const devices = await navigator.mediaDevices.enumerateDevices();
   return devices.filter((d) => d.kind === "audioinput");

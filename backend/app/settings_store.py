@@ -3,7 +3,7 @@ import json
 import os
 import threading
 
-from .config import DATA_DIR, DEFAULT_MODEL, MATERIALS_DIR
+from .config import DATA_DIR, DEFAULT_MODEL, MATERIALS_DIR, STT_DEVICE
 
 _SETTINGS = DATA_DIR / "settings.json"
 _SECRETS = DATA_DIR / ".secrets.json"
@@ -67,5 +67,6 @@ def public() -> dict:
         **s,
         "anthropic_key_set": get_api_key() is not None,
         "data_dir": str(DATA_DIR),
+        "stt_device": STT_DEVICE,
         "materials_dir": str(MATERIALS_DIR) if MATERIALS_DIR else None,
     }

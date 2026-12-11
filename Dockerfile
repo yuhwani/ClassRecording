@@ -17,6 +17,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libreoffice-imp
     && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
+# GPU=1 (docker-compose.gpu.yml): the CUDA 12 / cuDNN 9 libraries faster-whisper needs on an NVIDIA
+# GPU. The driver itself comes from the host. Without them the app runs on the CPU as before.
+ARG GPU=0
+RUN if [ "$GPU" = "1" ]; then pip install "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"; fi
+ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib
 COPY backend/app ./app
 COPY --from=web /web/dist ./static
 ENV DATA_DIR=/data MODELS_DIR=/models STATIC_DIR=/app/static

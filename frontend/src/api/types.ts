@@ -106,6 +106,7 @@ export interface Settings {
   models: Record<string, string>;
   audio_retention: "delete_after_refine" | "keep" | "none";
   live_load: "normal" | "balanced" | "low";
+  stt_device: string;
   data_dir: string;
   materials_dir: string | null;
 }

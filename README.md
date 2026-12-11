@@ -26,6 +26,38 @@ Docker가 꺼져 있으면 켜고, 마지막 빌드 이후 코드가 바뀌었�
 - Claude 기능을 쓰려면 **설정**에서 API 키를 등록한다. 키는 `DATA_DIR/.secrets.json`에만 저장된다.
 - 강의자료 폴더를 연결하려면 `.env`에 `MATERIALS_DIR`을 지정하고 `docker compose up -d`를 다시 실행한다.
 
+### 집 데스크톱(NVIDIA GPU)에서 돌리고 노트북·태블릿으로 접속하기
+
+계산은 데스크톱 GPU가 하고, 노트북이나 태블릿은 마이크로 소리를 보내고 화면만 보여 준다. 노트북이 뜨거워지거나 시끄러워지지 않는다.
+
+**데스크톱 (처음 한 번)**
+
+1. NVIDIA 드라이버, Docker Desktop(WSL2 엔진), Git, [Tailscale](https://tailscale.com/download)을 설치한다.
+2. 프로젝트를 받고 `.env`를 만든다.
+   ```powershell
+   git clone https://github.com/yuhwani/ClassRecording.git
+   cd ClassRecording
+   copy .env.example .env      # DATA_DIR 등 경로 확인
+   powershell -ExecutionPolicy Bypass -File scripts\make-shortcut.ps1
+   ```
+3. 바탕화면 **ClassRecording** 아이콘을 누른다. `nvidia-smi`가 되면 자동으로 GPU용으로 빌드한다(`docker-compose.gpu.yml`). 처음 빌드는 CUDA 라이브러리 때문에 오래 걸린다.
+   설정 화면의 "실시간 받아쓰기 부하"에 "GPU로 받아쓰는 중"이 보이면 성공이다.
+4. Tailscale 관리 페이지(DNS)에서 **MagicDNS**와 **HTTPS Certificates**를 켠다. 그다음 실행한다.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\enable-remote.ps1 -NoSleep
+   ```
+   - 이 PC의 앱이 `https://<PC이름>.<tailnet>.ts.net` 주소로 열린다. 내 Tailscale 기기에서만 접속할 수 있다.
+   - `-NoSleep`을 주면 전원이 연결된 동안 절전 모드로 들어가지 않는다. 수업 시간에 데스크톱이 깨어 있어야 하기 때문이다.
+   - 되돌리려면 `tailscale serve --https=443 off`를 실행한다.
+
+**노트북·태블릿**: Tailscale 앱으로 같은 계정에 로그인하고, 위 https 주소로 접속한다.
+- 브라우저는 https 주소에서만 마이크를 허용한다. `http://100.x.x.x:8282`로 접속하면 녹음이 안 된다.
+- 와이파이가 잠깐 끊겨도 녹음은 계속된다. 끊긴 동안의 소리는 다시 연결되면 데스크톱으로 이어서 보낸다.
+- 태블릿·휴대폰 브라우저는 탭 소리 공유를 지원하지 않아서 마이크 녹음만 된다.
+
+GPU가 있으면 실시간 설정이 자동으로 정확도 우선으로 바뀐다. 회색 자막은 1초마다 갱신되고, 확정 문장은 large-v3-turbo로 beam 5를 쓴다.
+`.env`의 `STT_*` 값으로 바꿀 수 있고, CPU로 돌리려면 바로가기 스크립트에 `-NoGpu`를 준다.
+
 ## 사용 흐름
 
 1. **실시간 녹음**: 과목, 날짜, 주 언어, 소리 가져올 곳(마이크 / 노트북 소리)을 고르고, 강의자료(PDF·PPT)가 있으면 불러온 뒤 시작한다.

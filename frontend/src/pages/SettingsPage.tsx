@@ -102,12 +102,16 @@ export function SettingsPage() {
 
       <section className="card stack-sm">
         <h3>실시간 받아쓰기 부하{loadChanged && <span className="changed-dot" title="저장 전" />}</h3>
+        {settings.stt_device === "cuda" ? (
+          <div className="muted small">GPU로 받아쓰는 중입니다. 부하 걱정이 없어 항상 가장 정확한 설정(회색 자막 1초마다, 정밀 받아쓰기)으로 돌아갑니다.</div>
+        ) : (<>
         <select value={curLoad} onChange={(e) => setLoad(e.target.value as Settings["live_load"])}>
           <option value="normal">보통 — 회색 임시 자막 2초마다 (CPU 가장 많이 씀)</option>
           <option value="balanced">절약 — 회색 임시 자막 4초마다 (약 30% 덜 씀)</option>
           <option value="low">조용 — 회색 임시 자막 없음 (약 절반, 팬 소리 최소)</option>
         </select>
         <div className="muted small">저장되는 문장의 정확도는 세 가지 모두 같습니다. 다음 녹음부터 적용됩니다.</div>
+        </>)}
       </section>
 
       <section className="card stack-sm">

@@ -2,9 +2,13 @@
 #  - Docker not running  -> start Docker Desktop, wait, build, start, open the page
 #  - Docker running      -> build only if the source changed since the last build, start, open the page
 #  - Already up to date  -> just open the page
+# With an NVIDIA GPU (nvidia-smi works) docker-compose.gpu.yml is added, unless COMPOSE_FILE is set.
 # The last-built source fingerprint is kept in %LOCALAPPDATA%\ClassRecording\build.stamp (not in the repo).
 
-param([switch]$NoOpen)   # -NoOpen: do everything but open the browser (for testing)
+param(
+    [switch]$NoOpen,   # -NoOpen: do everything but open the browser (for testing)
+    [switch]$NoGpu     # -NoGpu: run on the CPU even if an NVIDIA GPU is present
+)
 
 $ErrorActionPreference = "Continue"   # native tools report through exit codes, checked below
 $Root = Split-Path -Parent $PSScriptRoot
@@ -28,7 +32,7 @@ function Test-Docker {
 
 function Get-SourceFingerprint {
     # Everything that goes into the image: path + size + last write time of each file.
-    $items = @("backend", "frontend", "Dockerfile", "docker-compose.yml", ".env", ".dockerignore") |
+    $items = @("backend", "frontend", "Dockerfile", "docker-compose.yml", "docker-compose.gpu.yml", ".env", ".dockerignore") |
         ForEach-Object { Join-Path $Root $_ } | Where-Object { Test-Path $_ }
     $files = foreach ($i in $items) {
         if ((Get-Item $i).PSIsContainer) {
@@ -39,6 +43,7 @@ function Get-SourceFingerprint {
     $text = ($files | Sort-Object FullName | ForEach-Object {
         "{0}|{1}|{2}" -f $_.FullName.Substring($Root.Length), $_.Length, $_.LastWriteTimeUtc.Ticks
     }) -join "`n"
+    $text += "`ncompose=" + $env:COMPOSE_FILE   # switching CPU <-> GPU needs a rebuild
     $sha = [System.Security.Cryptography.SHA256]::Create()
     return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace("-", "")
 }
@@ -60,6 +65,16 @@ function Wait-Page {
 }
 
 Set-Location $Root
+
+# 0) NVIDIA GPU -> GPU build (CUDA libraries + GPU passthrough)
+$envFileSetsCompose = (Test-Path ".env") -and (Select-String -Path ".env" -Pattern '^\s*COMPOSE_FILE\s*=' -Quiet)
+if (-not $env:COMPOSE_FILE -and -not $envFileSetsCompose -and -not $NoGpu) {
+    nvidia-smi -L *> $null
+    if ($? -and $LASTEXITCODE -eq 0) {
+        $env:COMPOSE_FILE = "docker-compose.yml;docker-compose.gpu.yml"
+        Say "NVIDIA GPU를 찾았습니다. GPU로 실행합니다"
+    }
+}
 
 # 1) Docker
 if (-not (Test-Docker)) {
