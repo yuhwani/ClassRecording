@@ -42,13 +42,18 @@ Docker가 꺼져 있으면 켜고, 마지막 빌드 이후 코드가 바뀌었�
    ```
 3. 바탕화면 **ClassRecording** 아이콘을 누른다. `nvidia-smi`가 되면 자동으로 GPU용으로 빌드한다(`docker-compose.gpu.yml`). 처음 빌드는 CUDA 라이브러리 때문에 오래 걸린다.
    설정 화면의 "실시간 받아쓰기 부하"에 "GPU로 받아쓰는 중"이 보이면 성공이다.
-4. Tailscale 관리 페이지(DNS)에서 **MagicDNS**와 **HTTPS Certificates**를 켠다. 그다음 실행한다.
+4. Tailscale 관리 페이지(DNS)에서 **MagicDNS**와 **HTTPS Certificates**를 켠다. 이건 tailnet 전체에 한 번만 하면 된다.
+   그다음부터는 바로가기를 누를 때마다 실행기가 `tailscale serve`로 앱을 `https://<PC이름>.<tailnet>.ts.net`에 공개한다. 이 주소는 내 Tailscale 기기에서만 접속된다.
+   - 주소는 실행 창 마지막 줄에 나온다.
+   - 다른 프로젝트가 443 포트를 쓰고 있으면 8443이나 10000 포트를 쓴다.
+   - 공개하지 않으려면 실행기에 `-NoRemote`를 준다. 공개를 해제하려면 `tailscale serve --https=443 off`를 실행한다.
+5. 데스크톱이 수업 중에 잠들지 않도록 한 번만 실행한다.
    ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\enable-remote.ps1 -NoSleep
+   powershell -ExecutionPolicy Bypass -File scripts\enable-remote.ps1
    ```
-   - 이 PC의 앱이 `https://<PC이름>.<tailnet>.ts.net` 주소로 열린다. 내 Tailscale 기기에서만 접속할 수 있다.
-   - `-NoSleep`을 주면 전원이 연결된 동안 절전 모드로 들어가지 않는다. 수업 시간에 데스크톱이 깨어 있어야 하기 때문이다.
-   - 되돌리려면 `tailscale serve --https=443 off`를 실행한다.
+   전원이 연결된 동안 절전 모드로 들어가지 않게 하고, Tailscale 준비 상태(로그인, HTTPS)를 확인해 준다.
+   - Tailscale 트레이 메뉴에서 **Run unattended**를 켠다.
+   - 관리 페이지 Machines에서 이 PC의 **Disable key expiry**를 누른다. 안 하면 약 6개월 뒤 연결이 끊긴다.
 
 **노트북·태블릿**: Tailscale 앱으로 같은 계정에 로그인하고, 위 https 주소로 접속한다.
 - 브라우저는 https 주소에서만 마이크를 허용한다. `http://100.x.x.x:8282`로 접속하면 녹음이 안 된다.

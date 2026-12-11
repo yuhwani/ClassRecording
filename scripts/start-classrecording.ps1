@@ -2,12 +2,16 @@
 #  - Docker not running  -> start Docker Desktop, wait, build, start, open the page
 #  - Docker running      -> build only if the source changed since the last build, start, open the page
 #  - Already up to date  -> just open the page
+# With Tailscale signed in (and HTTPS certificates enabled for the tailnet), the app is published to YOUR
+# tailnet only as https://<this-pc>.<tailnet>.ts.net (tailscale serve; kept across reboots). Other devices
+# use that address; https is what lets their browsers use the microphone.
 # With an NVIDIA GPU (nvidia-smi works) docker-compose.gpu.yml is added, unless COMPOSE_FILE is set.
 # The last-built source fingerprint is kept in %LOCALAPPDATA%\ClassRecording\build.stamp (not in the repo).
 
 param(
     [switch]$NoOpen,   # -NoOpen: do everything but open the browser (for testing)
-    [switch]$NoGpu     # -NoGpu: run on the CPU even if an NVIDIA GPU is present
+    [switch]$NoGpu,    # -NoGpu: run on the CPU even if an NVIDIA GPU is present
+    [switch]$NoRemote  # -NoRemote: don't publish the app to the other devices in your Tailscale network
 )
 
 $ErrorActionPreference = "Continue"   # native tools report through exit codes, checked below
@@ -51,6 +55,40 @@ function Get-SourceFingerprint {
 function Test-AppRunning {
     $id = docker compose ps --status running -q app 2>$null
     return [bool]$id
+}
+
+function Publish-Tailnet {
+    # Returns the https address other devices use, or $null (with the reason printed).
+    $ts = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
+    if (-not $ts) { $ts = Join-Path $env:ProgramFiles "Tailscale\tailscale.exe" }
+    if (-not (Test-Path $ts)) { return $null }   # no Tailscale: this PC only
+    try { $st = & $ts status --json 2>$null | Out-String | ConvertFrom-Json } catch { return $null }
+    if (-not $st -or $st.BackendState -ne "Running") { Say "Tailscale이 꺼져 있어 다른 기기 접속은 건너뜁니다"; return $null }
+    $name = ([string]$st.Self.DNSName).TrimEnd(".")
+    if (-not $st.CertDomains) {
+        Say "다른 기기에서 쓰려면 Tailscale 관리 페이지 DNS에서 HTTPS Certificates를 켜세요"
+        return $null
+    }
+    # Already published (any https port proxying to 8282)?
+    $cfg = & $ts serve status --json 2>$null | Out-String | ConvertFrom-Json
+    $used = @()
+    if ($cfg -and $cfg.Web) {
+        foreach ($site in $cfg.Web.PSObject.Properties) {
+            $port = ($site.Name -split ":")[-1]
+            $used += $port
+            foreach ($h in $site.Value.Handlers.PSObject.Properties) {
+                if ($h.Name -eq "/" -and "$($h.Value.Proxy)" -match ":8282/?$") {
+                    return $(if ($port -eq "443") { "https://$name" } else { "https://${name}:$port" })
+                }
+            }
+        }
+    }
+    # Tailscale serves https on 443, 8443 and 10000; take the first one no other project uses.
+    $port = @("443", "8443", "10000") | Where-Object { $used -notcontains $_ } | Select-Object -First 1
+    if (-not $port) { Say "Tailscale https 포트(443, 8443, 10000)가 모두 다른 프로젝트에 쓰이고 있습니다"; return $null }
+    & $ts serve --bg --https=$port 8282 *> $null
+    if ($LASTEXITCODE -ne 0) { Say "Tailscale 공개에 실패했습니다 ('tailscale serve --bg 8282'로 확인)"; return $null }
+    return $(if ($port -eq "443") { "https://$name" } else { "https://${name}:$port" })
 }
 
 function Wait-Page {
@@ -112,4 +150,12 @@ Say "페이지가 준비되기를 기다리는 중…"
 if (-not (Wait-Page)) { Fail "앱이 3분 안에 응답하지 않았습니다. 'docker compose logs app'으로 확인하세요." }
 if (-not $NoOpen) { Start-Process $Url }
 Say "열었습니다: $Url"
+if (-not $NoRemote) {
+    $remote = Publish-Tailnet
+    if ($remote) {
+        Write-Host ""
+        Write-Host "다른 기기(노트북·태블릿, Tailscale 켜고)에서: $remote" -ForegroundColor Green
+        Start-Sleep -Seconds 4
+    }
+}
 Start-Sleep -Seconds 2
